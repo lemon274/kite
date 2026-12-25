@@ -955,7 +955,7 @@ class Manager:
             gaps.append("Linux may move parts of a chat to the swap file when memory runs short.")
         if not limits["no_dumps"]:
             gaps.append("If a program crashes, Linux may keep a copy of its memory.")
-        if not (self.sleep_guard and self.sleep_guard.holds):
+        if self.sleep_guard and self.sleep_guard.holds is False:
             gaps.append("Kite can't clear its memory before the PC sleeps. Stop it yourself first: systemctl --user stop kite")
         return {"gaps": gaps}
 
