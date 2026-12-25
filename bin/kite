@@ -1,0 +1,4 @@
+#!/usr/bin/bash
+# -I: nothing from the surroundings changes how Python runs. -B: no files beside the source.
+here=$(dirname "$(readlink -f "$0")")
+exec /usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from kite.cli import main; main(sys.argv[1:])' "$here/.." "$@"

@@ -1,0 +1,180 @@
+"""kite: opens the window, or does one thing from the terminal."""
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from . import VERSION
+from .common import Paths, gb
+
+HELP = """kite                     open the window
+kite list                the models here, and what apps call them
+kite load NAME           put a model on the card (dory-2.0, dory-2.0@4)
+kite unload              take it off again
+kite speed NAME          measure how fast it writes
+kite add WHAT            get a model: dory-2.0, glimmer-1.5 or a Hugging Face link
+kite remove NAME         delete a model's file
+kite set NAME KEY VALUE  change a setting, as in: kite set dory-2.0 loops 4
+kite status              what is going on (--json for everything)
+kite reload              read the add-ons again
+kite update              look for a newer llama.cpp and get it
+kite serve               the service itself; systemd starts it"""
+
+
+class Line:
+    def __init__(self):
+        path = Paths().control
+        for attempt in range(60):
+            self.socket = socket.socket(socket.AF_UNIX)
+            try:
+                self.socket.connect(str(path))
+                break
+            except OSError:
+                self.socket.close()
+                if attempt == 0 and not os.environ.get("KITE_ROOT"):
+                    subprocess.run(["systemctl", "--user", "start", "kite.service"], capture_output=True)
+                time.sleep(0.1)
+        else:
+            raise SystemExit("Kite's service doesn't start. See: systemctl --user status kite")
+        self.file = self.socket.makefile("rwb")
+
+    def ask(self, **wish):
+        self.file.write(json.dumps({"id": 1, **wish}).encode() + b"\n")
+        self.file.flush()
+        reply = json.loads(self.file.readline() or b'{"error": "The service stopped."}')
+        if "error" in reply:
+            raise SystemExit(reply["error"])
+        return reply.get("value")
+
+
+def name_and_choices(line, text):
+    """dory-2.0@4 into the model and its choices."""
+    from .models import find
+    state = line.ask(do="state")
+    rows = [{"id": m["id"], "name": m["name"], "also": [m["title"], Path(m["file"]).stem], "options": {s["key"]: [c["label"] for c in s["choices"]] for s in m["settings"]}} for m in state["models"]]
+    from .common import Problem
+    try:
+        model, chosen = find(rows, text)
+    except Problem as problem:
+        raise SystemExit(problem.text) from None
+    if not model:
+        raise SystemExit(f"There is no model called {text}. " + (f"Kite has: {', '.join(row['name'] for row in rows)}." if rows else "Kite has none yet; try: kite add dory-2.0"))
+    return model["id"], chosen
+
+
+def show_getting(line, id_):
+    """Follows a download to its end. Ctrl+C leaves it running in the service."""
+    try:
+        while True:
+            state = line.ask(do="state")
+            one = next((one for one in state["getting"] if one["id"] == id_), None)
+            if not one:
+                print("\r\033[KReady.")
+                return
+            if one["error"]:
+                raise SystemExit("\r\033[K" + one["error"])
+            parts = [f"{gb(one['done'])} of {gb(one['total'])}"] if one["total"] and one["done"] < one["total"] else []
+            if one["engine"] and one["engine"]["step"] == "building":
+                parts.append(f"building its engine {one['engine']['done']} %")
+            elif one["engine"] and one["engine"]["step"] == "engine":
+                parts.append(f"llama.cpp {gb(one['engine']['done'])} of {gb(one['engine']['total'])}")
+            if one["left"]:
+                parts.append(f"{max(1, round(one['left'] / 60))} min left")
+            print("\r\033[K" + ", ".join(parts or ["checking"]), end="", flush=True)
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("\nIt goes on without this terminal.")
+
+
+def window(arguments):
+    here = Path(__file__).resolve().parent.parent
+    for program in (here / "bin/kite-window", here / "build/kite-window"):
+        if program.exists():
+            os.execv(program, [str(program), *arguments])
+    raise SystemExit("Kite's window isn't installed.")
+
+
+def main(arguments):
+    what, rest = (arguments[0], arguments[1:]) if arguments else ("open", [])
+    if what in ("-h", "--help", "help"):
+        return print(HELP)
+    if what in ("-v", "--version", "version"):
+        return print(f"Kite {VERSION}")
+    if what == "serve":
+        from .service import run
+        return run()
+    if what in ("open", "window"):
+        return window(rest)
+    if what not in ("list", "load", "unload", "speed", "add", "remove", "set", "status", "reload", "update"):
+        raise SystemExit(f"Kite doesn't know “{what}”.\n\n{HELP}")
+    if len(rest) < {"load": 1, "speed": 1, "add": 1, "remove": 1, "set": 3}.get(what, 0):
+        raise SystemExit(HELP)
+    line = Line()
+    if what in ("list", "status"):
+        state = line.ask(do="state")
+        if "--json" in rest:
+            return print(json.dumps(state, indent=1, ensure_ascii=False))
+        for model in state["models"]:
+            mark = "●" if model["state"] not in ("off",) else "○"
+            print(f"{mark} {model['name']:28} {model['text']:>8}  {model['title']}{' ' + model['size'] if model['size'] else ''}, {model['state'] if model['state'] != 'off' else 'not on the card'}")
+        for one in state["getting"]:
+            print(f"↓ {one['name']:28} {gb(one['done'])} of {gb(one['total'])}{', paused' if one['paused'] else ''}{', ' + one['error'] if one['error'] else ''}")
+        if not state["models"] and not state["getting"]:
+            print("No models yet. Try: kite add dory-2.0")
+        if what == "status":
+            print(f"\nAddress  {state['address']}\nCard     {gb(state['card']['free'])} of {gb(state['card']['total'])} free")
+            for trouble in state["troubles"]:
+                print(f"\n{trouble['title']}\n{trouble['text']}")
+            for one in state["addons"]:
+                if one["error"]:
+                    print(f"\nThe add-on {one['name']} is off: {one['error']}")
+            for gap in state["privacy"]["gaps"]:
+                print(f"\nPrivacy: {gap}")
+    elif what == "load":
+        model, chosen = name_and_choices(line, rest[0])
+        done = line.ask(do="load", model=model, chosen=chosen, free="--free-card" in rest, anyway="--anyway" in rest)
+        print(f"{done['title']} is ready, after {done['took']} s. It uses {done['card']} of the card. Apps call it {done['name']}.")
+    elif what == "unload":
+        done = line.ask(do="unload", **({"model": name_and_choices(line, rest[0])[0]} if rest else {}))
+        print(f"{' and '.join(done['titles'])} left the card. {done['freed']} is free again." if done["titles"] else "Nothing was on the card.")
+    elif what == "speed":
+        model, chosen = name_and_choices(line, rest[0])
+        if chosen:
+            line.ask(do="load", model=model, chosen=chosen)
+        print(f"{line.ask(do='measure', model=model)['speed']} tokens a second")
+    elif what == "add":
+        found = line.ask(do="look", text=" ".join(word for word in rest if not word.startswith("--")))
+        if "list" in found:
+            print("Which one? Use its name with kite add:\n" + "\n".join(f"  {one['repo']}" for one in found["list"]))
+            return
+        wanted = next((word.partition("=")[2] for word in rest if word.startswith("--size=")), "")
+        index = next((i for i, size in enumerate(found["sizes"]) if wanted and wanted.lower() in (str(i + 1), size["title"].lower())), found["best"])
+        for i, size in enumerate(found["sizes"]):
+            print(f"{'▸' if i == index else ' '} {i + 1}. {size['title']}, {size['text']}. {size['note']}")
+        if found["engine"]:
+            print(found["engine"])
+        if len(found["sizes"]) > 1:
+            print("Another size: add --size=NUMBER")
+        one = line.ask(do="get", repo=found["repo"], size=index)
+        show_getting(line, one["id"])
+        print(f"Apps call it {one['name']}.")
+    elif what == "remove":
+        done = line.ask(do="remove", model=name_and_choices(line, rest[0])[0])
+        print(f"{done['title']} is removed. In ten seconds {done['freed']} is free. To keep it after all, open Kite and press Undo.")
+    elif what == "set":
+        line.ask(do="set", model=name_and_choices(line, rest[0])[0], key=rest[1], value=" ".join(rest[2:]))
+        print("Done.")
+    elif what == "reload":
+        for one in line.ask(do="reload"):
+            print(f"{one['name']:16} {one['error'] or 'on'}")
+    elif what == "update":
+        found = line.ask(do="newer")
+        if not found["version"]:
+            return print(f"llama.cpp {found['now']} is the newest.")
+        print(f"Getting llama.cpp {found['version']}, {gb(found['size'])}.")
+        line.ask(do="update")
+        print("Done. It is used from the next load on.")

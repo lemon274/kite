@@ -1,0 +1,4 @@
+"""Kite runs language models on this PC and gives apps one address to use them."""
+
+VERSION = "1.0"
+PORT = 8085

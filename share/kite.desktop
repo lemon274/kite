@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Kite
+Comment=Run language models on this PC
+Exec=kite
+Icon=kite
+Terminal=false
+Categories=Utility;
+Keywords=LLM;AI;Dory;Glimmer;llama.cpp;model;
+StartupWMClass=kite
+Actions=unload;
+
+[Desktop Action unload]
+Name=Take the model off the card
+Exec=kite unload

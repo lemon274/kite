@@ -1,0 +1,160 @@
+import QtQuick
+import QtQuick.Layouts
+
+// The first screen, and the one for adding a model.
+ColumnLayout {
+    id: page
+    property bool wide: false
+    property var found: null    // what a link or name led to
+    property int size: 0
+    property string busy: ""
+    property string problem: ""
+    spacing: 20
+
+    function look(text: string, then: var): void {
+        if (!text.trim() || busy)
+            return;
+        busy = text;
+        problem = "";
+        kite.ask({ "do": "look", "text": text }, (value, error) => {
+            busy = "";
+            problem = error;
+            if (error)
+                return;
+            if (then)
+                return then(value);
+            found = value;
+            size = value.best ?? 0;
+        });
+    }
+    function get(repo: string, size: int): void {
+        busy = "get";
+        kite.ask({ "do": "get", "repo": repo, "size": size }, (value, error) => {
+            busy = "";
+            problem = error;
+            if (!error) {
+                found = null;
+                field.text = "";
+                win.follow(value.id, value.name);
+            }
+        });
+    }
+    function start(): void { field.forceActiveFocus(); }
+
+    Title { Layout.fillWidth: true; text: "What do you want to run?" }
+
+    GridLayout {
+        Layout.fillWidth: true
+        columns: page.width >= 600 ? 2 : 1
+        columnSpacing: 12
+        rowSpacing: 12
+        uniformCellWidths: true
+        Stable { id: names; from: (kite.state.suggestions ?? []).map(one => one.name) }
+        Repeater {
+            model: names.list
+            Card {
+                id: tile
+                required property string modelData
+                readonly property var one: (kite.state.suggestions ?? []).find(one => one.name === modelData) ?? ({ "sizes": [] })
+                readonly property var first: one.sizes[0] ?? ({})
+                Layout.fillHeight: true
+                spacing: 6
+                Words { text: tile.one.title ?? ""; font.pixelSize: 20; weight: 600; optical: 20 }
+                Words { Layout.fillWidth: true; text: (tile.one.about ?? "") + ", by " + (tile.one.by ?? "") + "."; wrapMode: Text.Wrap; color: Look.soft; lineHeight: 1.1 }
+                Words {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 2
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 13
+                    lineHeight: 1.15
+                    color: tile.first.over > 0 && !tile.one.have ? Look.warn : Look.faint
+                    text: tile.one.have ? "On this PC." : (tile.first.text ?? "") + ". " + (tile.first.over > 0 ? Say.size(tile.first.over) + " more than is free on the card now. That part runs from normal memory, so it writes slower." : "Fits on your card.")
+                }
+                Item { Layout.fillHeight: true }
+                Row {
+                    Layout.topMargin: 8
+                    spacing: 8
+                    Btn { visible: !tile.one.have; kind: "strong"; text: "Get it"; enabled: !page.busy; onClicked: page.look(tile.one.name, value => page.get(value.repo, value.best)) }
+                    Btn { text: tile.one.have ? "Get another size" : "Other sizes"; enabled: !page.busy; onClicked: page.look(tile.one.name, null) }
+                }
+            }
+        }
+    }
+
+    Card {
+        title: "Something else"
+        spacing: 12
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            Field { id: field; Layout.fillWidth: true; placeholderText: "Paste a Hugging Face link, or type a name"; onAccepted: page.look(text, null) }
+            Btn { implicitHeight: 42; text: page.busy ? "Looking" : "Look"; enabled: !page.busy && field.text.trim() !== ""; onClicked: page.look(field.text, null) }
+        }
+        Words { visible: page.problem !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; color: Look.warn; text: page.problem }
+        Repeater {
+            model: page.found?.list ?? []
+            Btn {
+                required property var modelData
+                Layout.fillWidth: true
+                text: modelData.repo
+                onClicked: page.look(modelData.repo, null)
+            }
+        }
+    }
+
+    Card {
+        id: result
+        visible: !!page.found?.sizes
+        title: visible ? page.found.title + ", by " + page.found.by : ""
+        spacing: 4
+        Repeater {
+            model: page.found?.sizes ?? []
+            Rectangle {
+                id: line
+                required property var modelData
+                required property int index
+                readonly property bool taken: index === page.size
+                Layout.fillWidth: true
+                implicitHeight: texts.implicitHeight + 20
+                radius: Look.tight
+                color: taken ? Look.raised : over.hovered ? "#1b1c21" : "transparent"
+                activeFocusOnTab: true
+                Keys.onSpacePressed: page.size = index
+                Keys.onReturnPressed: page.size = index
+                Rectangle {
+                    x: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 16
+                    height: 16
+                    radius: 8
+                    color: "transparent"
+                    border.width: line.taken ? 5 : 1.5
+                    border.color: line.taken ? Look.accent : Look.faint
+                }
+                ColumnLayout {
+                    id: texts
+                    x: 44
+                    y: 10
+                    width: parent.width - 58
+                    spacing: 3
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Words { Layout.fillWidth: true; text: line.modelData.title; weight: 540; elide: Text.ElideRight }
+                        Words { text: line.modelData.text; color: Look.soft; figures: true }
+                    }
+                    Words { Layout.fillWidth: true; text: line.modelData.note; font.pixelSize: 13; color: Look.faint; wrapMode: Text.Wrap }
+                }
+                Ring { inset: 0; visible: line.activeFocus }
+                HoverHandler { id: over; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: page.size = line.index }
+            }
+        }
+        Words { visible: !!page.found?.engine; Layout.fillWidth: true; Layout.topMargin: 8; wrapMode: Text.Wrap; font.pixelSize: 13; color: Look.soft; text: page.found?.engine ?? "" }
+        Row {
+            Layout.topMargin: 10
+            spacing: 8
+            Btn { kind: "strong"; text: "Get it"; enabled: !page.busy; onClicked: page.get(page.found.repo, page.size) }
+            Btn { text: "Cancel"; onClicked: page.found = null }
+        }
+    }
+}
