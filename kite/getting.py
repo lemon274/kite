@@ -160,7 +160,7 @@ class Desk:
 
     def _arrived(self, one):
         """Its real name comes from the file, so it is only known now."""
-        model = next((model for model in self.manager.library.models if str(model.path) == one.file), None)
+        model = next((model for model in self.manager.library.models if str(model.path) == one.file or not one.items and one.name in (model.name, *model.also)), None)
         self.manager.troubles.pop(one.file, None)
         if model or not one.items:
             self.manager.notify(f"{one.title} is ready", f"Apps can use it with the name {model.name if model else one.name}.")

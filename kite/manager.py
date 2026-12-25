@@ -100,8 +100,10 @@ class Manager:
                 await asyncio.wait([self.reading], timeout=10)
             reading = self.reading = asyncio.create_task(asyncio.to_thread(addons.load, self.paths, self.paths.run / "loading-addon"))
         found = await reading
-        if reading is not self.reading:
-            return               # a later one has read newer files
+        if reading is not self.reading:       # a later one has read newer files
+            if any(row["stuck"] for row in self.report):
+                await self.reload_addons()   # though one it left out was only slow
+            return
         self.kite, self.report = found
         await self.scan()
         self.close_door()    # a new one starts with the new add-ons
@@ -383,8 +385,10 @@ class Manager:
             return False
         return all(one.chosen.get(key) == label for key, label in chosen.items() if key in one.loads)
 
-    async def ready(self, model, chosen=None, by_user=False, anyway=False, waits=None, began=None):
-        """This model on the card, loading it if it has to. In turn: one change at a time."""
+    async def ready(self, model, chosen=None, by_user=False, anyway=False, waits=None, began=None, own=False):
+        """This model on the card, loading it if it has to. In turn: one change at a time.
+        An app may find it with other settings than those it doesn't name. With
+        `own` all of them have to be the model's own."""
         chosen = {} if chosen is None else chosen
         began = began or time.monotonic()
 
@@ -397,13 +401,15 @@ class Manager:
             if waits and not waits():
                 raise Problem("The app has left.")
 
-        for one in self.running.values():
-            if one.state == "ready" and self._suits(one, model, chosen):
-                return one
+        def there():
+            wanted = self.plan(model)[1] if own else chosen
+            return next((one for one in self.running.values() if one.state == "ready" and self._suits(one, model, wanted)), None)
+
+        if one := there():
+            return one
         async with self.turn:
-            for one in self.running.values():
-                if one.state == "ready" and self._suits(one, model, chosen):
-                    return one
+            if one := there():
+                return one
             still()
             return await self._load(model, chosen, by_user, anyway, still)
 
@@ -658,8 +664,10 @@ class Manager:
             raise Problem(f"{model.title} has no such setting.", 404)
         self.settings["models"].setdefault(model.id, {})[key] = label
         self.save()
-        if (card := self.troubles.get("card")) and card["actions"][0]["model"] == model.id:
+        if one.args and (card := self.troubles.get("card")) and card["actions"][0]["model"] == model.id:
             self.troubles.pop("card")        # it was about the settings before
+        for action in self.troubles.get(model.id, {}).get("actions", ()):
+            action.get("chosen", {}).pop(key, None)      # trying again is with the new one
         self.changed()
         if one.args and any(run.model.id == model.id and run.chosen.get(key) != label for run in self.running.values()):
             # The saved choices themselves, not a copy: what is changed during the wait counts too.
@@ -747,16 +755,20 @@ class Manager:
         if not any("mmproj" not in file.name for file in folder.glob("*.gguf")):
             self.sweep(folder.glob("*mmproj*.gguf"))
         # What is still coming for it, such as its engine, isn't wanted any more
-        # either. A new copy of a damaged file is, and so is an engine others need.
+        # either. A new copy of a damaged file is, and so is an engine that another
+        # model here needs, also one that is removed but can still be undone.
+        left = [other for other in self.library.models if "gone" not in self.removed.get(other.id, {})]
         for one in list(self.desk.all.values()):
-            if one.items and not any(sizes.get(self.desk.place(item)) == item["size"] for item in one.items) or not one.items and one.name != model.name:
+            if one.items and not any(sizes.get(self.desk.place(item)) == item["size"] for item in one.items) or not one.items and not self._runs_on(model, one.engine):
                 continue
-            other = next((other for other in self.models() if self._runs_on(other, one.engine)), None) if one.engine else None
+            other = next((other for other in left if self._runs_on(other, one.engine)), None) if one.engine else None
             if other and not one.items:
-                one.name, one.title = other.name, other.title
-                self.desk.save()
+                if not any(one.name in (each.name, *each.also) for each in left):
+                    one.name, one.title = other.name, other.title
+                    self.desk.save()
                 continue
-            if other and not one.paused and not one.error:
+            waits = any(each is not one and each.engine == one.engine and not each.paused and not each.error for each in self.desk.all.values())
+            if other and not waits and not one.paused and not one.error:
                 try:
                     await self.get_engine(other)
                 except Problem:

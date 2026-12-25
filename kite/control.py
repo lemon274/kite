@@ -91,8 +91,9 @@ class Control:
                 unit = [free for _, _, free in manager.kite.neighbours if free]
                 for command in unit:
                     await manager._free(command)
-            # Its own settings, unless others are asked for; it may be on the card with older ones.
-            one = await manager.ready(model, wish.get("chosen") or manager.saved(model), by_user=True, anyway=bool(wish.get("anyway")))
+            # With its own settings, unless others are named. It may be on the card with an app's.
+            chosen = wish.get("chosen") or None
+            one = await manager.ready(model, chosen, by_user=True, anyway=bool(wish.get("anyway")), own=not chosen)
             return {"title": model.title, "name": model.name, "took": round(one.took, 1), "card": gb(one.on_card)}
         if what == "unload":
             gone = await manager.unload(model)

@@ -248,6 +248,45 @@ class AtOnce(World):
         await control.do(card()["actions"][-1])
         self.assertEqual((await loops(), card(), self.names()), ("3", None, ["dory-2.0"]))
 
+    async def test_trying_again_is_with_the_new_setting(self):
+        control, dory, real = Control(self.kite), self.kite.model("dory-2.0"), engines.Running.start
+
+        async def start(one, *about):
+            if one.flags["--ctx-size"] > 40000:
+                one.folder = self.paths.running / "x"
+                raise Problem("The graphics card is too full for it.")
+            await real(one, *about)
+
+        engines.Running.start = start
+        self.addCleanup(setattr, engines.Running, "start", real)
+        await control.do({"do": "set", "model": dory.id, "key": "context", "value": "128K"})
+        with self.assertRaisesRegex(Problem, "too full"):
+            await control.do({"do": "load", "model": dory.id, "chosen": {"context": "128K"}})
+        await control.do({"do": "set", "model": dory.id, "key": "context", "value": "8K"})
+        [trouble] = self.kite.state()["troubles"]
+        await control.do(trouble["actions"][0])
+        [one] = self.kite.running.values()
+        self.assertEqual((one.chosen["context"], self.kite.state()["troubles"]), ("8K", []))
+
+    async def test_a_load_is_with_the_settings_that_are_shown(self):
+        control, dory = Control(self.kite), self.kite.model("dory-2.0")
+
+        async def load():
+            await control.do({"do": "load", "model": dory.id})
+            [one] = self.kite.running.values()
+            return one.chosen["loops"], one.number
+
+        await self.chat("dory-2.0@4")
+        self.assertEqual(await load(), ("2", 2))                   # its default, though nobody ever chose it
+        self.assertEqual((await self.chat("dory-2.0"))[0], 200)
+        self.kite.settings["models"][dory.id] = {"loops": "8"}     # from an add-on that has changed since
+        self.assertEqual((await load(), await load()), (("2", 2), ("2", 2)))
+        self.card.others = [(os.getpid(), 14 * GB)]
+        await self.kite.unload()
+        self.assertEqual((await self.chat("dory-2.0"))[0], 503)
+        await control.do({"do": "set", "model": dory.id, "key": "thinking", "value": "Off"})      # not about the card
+        self.assertEqual([one["key"] for one in self.kite.state()["troubles"]], ["card"])
+
     async def test_another_program_lets_go_for_a_large_model(self):
         gguf(self.paths.models / "someone/Vast-90B-GGUF/Vast-90B-Q4_K_M.gguf", "llama", 20 * GB, block_count=4, embedding_length=256, context_length=131072, **{"attention.head_count": 4})
         await self.kite.scan()
@@ -436,6 +475,17 @@ class Reading(World):
         await self.kite.reload_addons()
         await first
         self.assertEqual([one.default for one in self.kite.kite.settings if one.key == "one"], ["new"])
+
+    async def test_one_that_is_only_slow_is_not_left_out(self):
+        (self.paths.own_addons / "one.py").write_text("import time\ntime.sleep(1.2)\ndef setup(kite): kite.setting('one', 'X', ['new'])\n")
+        real_wait, asyncio.wait = asyncio.wait, lambda tasks, timeout=None: real_wait(tasks, timeout=0.1 if timeout == 10 else timeout)
+        self.addCleanup(setattr, asyncio, "wait", real_wait)
+        first = asyncio.create_task(self.kite.reload_addons())
+        await asyncio.sleep(0.3)
+        await self.kite.reload_addons()
+        self.assertTrue(any(row["stuck"] for row in self.kite.report))
+        await first
+        self.assertEqual([row["error"] for row in self.kite.report if row["own"]], ["", ""])
 
     async def test_an_old_file_put_back_counts_as_changed(self):
         guard, file = self.paths.run / "loading-addon", self.paths.own_addons / "one.py"
@@ -658,7 +708,10 @@ class Getting(World):
         one = desk.add("x-1b", "X 1B", [self.item("a/X-1B-GGUF", "X-1B-Q8_0.gguf", "dory2")], "dory")
         await self.until(lambda: one.what == "here" and one.step == "building")
         await self.kite.scan()
-        await self.kite._delete(self.kite.model("x-1b"))
+        model = self.kite.model("x-1b")
+        await self.kite.remove(self.kite.model("y-1b"))                 # that can still be undone
+        await self.kite._delete(model)
+        self.kite.undo_removes({self.paths.models / "a/Y-1B-GGUF/Y-1B-Q8_0.gguf"})
         self.assertEqual([other.name for other in desk.all.values()], ["y-1b"])
         # The same when only the engine was still coming, for the one that is removed.
         gguf(self.paths.models / "a/Z-1B-GGUF/Z-1B-Q8_0.gguf", "dory2", 6000)
@@ -668,6 +721,36 @@ class Getting(World):
         self.going.set()
         await self.done()
         self.assertEqual(self.told, [("Z 1B is ready", "Apps can use it with the name z-1b.")])
+
+    async def test_an_engine_nobody_needs_any_more_stops(self):
+        """Both sizes of a model go. The second one's name changes when the first is gone."""
+        self.without_dorys_engine()
+        for i, size in enumerate(("Q8_0", "Q4_K_M")):
+            file = gguf(self.paths.models / f"a/X-1B-GGUF/X-1B-{size}.gguf", "dory2", 6000 + i)
+            os.utime(file, (1000 + i, 1000 + i))
+        await self.kite.scan()
+        one = await self.kite.get_engine(self.kite.model("x-1b"))
+        await self.until(lambda: one.step == "building")
+        await self.kite._delete(self.kite.model("x-1b"))
+        self.assertEqual((len(self.kite.desk.all), self.kite.model("x-1b").size), (1, "Q4_K_M"))
+        await self.kite._delete(self.kite.model("x-1b"))
+        self.assertEqual((self.kite.desk.all, self.kite.desk.under_way, self.told), ({}, set(), []))
+
+    async def test_two_wait_for_an_engine_and_one_is_removed(self):
+        self.without_dorys_engine()
+        desk = self.kite.desk
+        first, second = (desk.add(f"{n}-1b", f"{n.upper()} 1B", [self.item(f"a/{n.upper()}-1B-GGUF", f"{n.upper()}-1B-Q8_0.gguf", "dory2")], "dory") for n in "xy")
+        await self.until(lambda: first.what == second.what == "here" and first.step == second.step == "building")
+        await self.kite.scan()
+        await self.kite._delete(self.kite.model("x-1b"))
+        self.assertEqual(list(desk.all.values()), [second])
+        await self.until(lambda: desk.under_way)
+        await desk.pause(second)
+        self.assertEqual(desk.under_way, set())
+        desk.start(second)
+        self.going.set()
+        await self.done()
+        self.assertEqual([title for title, _ in self.told], ["Y 1B is ready"])
 
     async def test_a_new_copy_of_a_damaged_file_goes_on(self):
         item = self.item("a/New-3B-GGUF", "New-3B-Q8_0.gguf", slow=0.7)
@@ -743,9 +826,11 @@ class Getting(World):
         for item in (second, third):
             self.kite.desk.add("new-3b", "New 3B", [item], None)
         said = await kite("remove", "new-3b", "--coming")
-        self.assertTrue("kite remove New-3B-Q4_K_M" in said and "kite remove New-3B-Q5_K_M" in said, said)
-        self.assertIn("isn't coming any more", await kite("remove", "New-3B-Q5_K_M"))
+        [command] = [line.split() for line in said.splitlines() if line.endswith("a/New-3B-GGUF/New-3B-Q5_K_M.gguf")]
+        self.assertIn("isn't coming any more", await kite(*command[1:3]))
         self.assertEqual([one.items[0]["name"] for one in self.kite.desk.all.values()], ["New-3B-Q4_K_M.gguf"])
+        self.kite.desk.add("new-3b", "New 3B", [third], None)
+        self.assertIn("isn't coming any more", await kite("remove", "New-3B-Q5_K_M"))      # what kite add prints
         self.assertIn("is removed", await kite("remove", "new-3b:q8_0", "--here"))
         self.assertEqual(len(self.kite.desk.all), 1)
 
