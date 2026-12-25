@@ -1,0 +1,143 @@
+import QtQuick
+import QtQuick.Layouts
+
+// The little there is to set about Kite itself.
+ColumnLayout {
+    id: page
+    property bool wide: false
+    readonly property var settings: kite.state.settings ?? ({})
+    readonly property var newer: kite.state.newer ?? null
+    readonly property var gaps: kite.state.privacy?.gaps ?? []
+    property bool looking: false
+    property string problem: ""
+    spacing: 20
+    Title { text: "Settings" }
+
+    Card {
+        spacing: 20
+        component Line: GridLayout {
+            id: line
+            property string title
+            property string note
+            default property alias content: right.data
+            Layout.fillWidth: true
+            columns: page.width >= 560 ? 2 : 1
+            columnSpacing: 24
+            rowSpacing: 10
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignTop
+                spacing: 4
+                Words { text: line.title; weight: 560 }
+                Words { Layout.fillWidth: true; visible: text !== ""; text: line.note; wrapMode: Text.Wrap; font.pixelSize: 13; lineHeight: 1.15; color: Look.faint }
+            }
+            Row { id: right; Layout.alignment: Qt.AlignTop; spacing: 8 }
+        }
+        Line {
+            title: "Leave the card after"
+            note: "Without a request for this long. The next one brings the model back."
+            Choice {
+                room: page.width - 40
+                options: Object.keys(page.settings.quiet_choices ?? {}).sort((a, b) => (Number(a) || 1e9) - (Number(b) || 1e9)).map(key => ({ "label": page.settings.quiet_choices[key].replace("minutes", "min"), "value": key }))
+                value: page.settings.quiet
+                onPicked: value => win.ask({ "do": "change", "key": "quiet", "value": value })
+            }
+        }
+        Line {
+            title: "llama.cpp " + ((kite.state.engines ?? []).find(one => one.key === "llama")?.version || "")
+            note: page.problem ? page.problem
+                : page.newer?.step ? "Getting " + page.newer.version + ", " + Say.size(page.newer.done) + " of " + Say.size(page.newer.size)
+                : page.newer?.version ? page.newer.version + " is newer, " + Say.size(page.newer.size) + "."
+                : page.newer?.was ? "Updated. It is used from the next load on."
+                : page.newer ? "This is the newest." : "Runs the ordinary models. Newer ones can run models that came out since."
+            Btn {
+                enabled: !page.looking && !page.newer?.step
+                text: page.newer?.version ? "Get it" : page.looking ? "Looking" : "Look for a newer one"
+                onClicked: {
+                    page.problem = "";
+                    page.looking = true;
+                    kite.ask({ "do": page.newer?.version ? "update" : "newer" }, (value, error) => { page.looking = false; page.problem = error; });
+                }
+            }
+            Btn { visible: !!page.newer?.was; text: "Go back to " + (page.newer?.was ?? ""); onClicked: win.ask({ "do": "previous" }) }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 10
+            Line { title: "Models are kept in"; note: "Kite also looks in other folders you add. It never changes anything in those." }
+            Repeater {
+                model: page.settings.folders ?? []
+                RowLayout {
+                    id: folder
+                    required property string modelData
+                    required property int index
+                    Layout.fillWidth: true
+                    Words { Layout.fillWidth: true; text: folder.modelData; elide: Text.ElideMiddle; color: Look.soft }
+                    Btn { visible: folder.index === 0; kind: "quiet"; text: "Open"; onClicked: kite.openOutside(folder.modelData) }
+                    Btn { visible: folder.index > 0; kind: "quiet"; text: "Leave out"; onClicked: win.ask({ "do": "change", "key": "folder_remove", "value": folder.modelData }) }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Field { id: path; Layout.fillWidth: true; implicitHeight: 38; placeholderText: "Another folder, such as ~/gguf"; onAccepted: add.clicked() }
+                Btn { id: add; text: "Add"; enabled: path.text !== ""; onClicked: { win.ask({ "do": "change", "key": "folder_add", "value": path.text }); path.text = ""; } }
+            }
+        }
+    }
+
+    Card {
+        title: "Add-ons"
+        spacing: 12
+        Words {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            lineHeight: 1.15
+            color: Look.soft
+            text: "Everything Kite can do with a model is a small file. Put your own in the folder, then press Read again."
+        }
+        Repeater {
+            model: kite.state.addons ?? []
+            RowLayout {
+                id: addon
+                required property var modelData
+                Layout.fillWidth: true
+                spacing: 10
+                Rectangle { Layout.alignment: Qt.AlignTop; Layout.topMargin: 5; implicitWidth: 8; implicitHeight: 8; radius: 4; color: addon.modelData.error ? Look.warn : Look.good }
+                Words { Layout.preferredWidth: 130; text: addon.modelData.name + (addon.modelData.own ? " (yours)" : ""); elide: Text.ElideRight }
+                Words { Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 13; color: addon.modelData.error ? Look.warn : Look.faint; text: addon.modelData.error || "On" }
+            }
+        }
+        Row {
+            spacing: 8
+            Btn { text: "Open the folder"; onClicked: kite.openOutside(kite.state.addon_folder) }
+            Btn { text: "Read again"; onClicked: win.ask({ "do": "reload" }) }
+        }
+    }
+
+    Card {
+        title: "Privacy"
+        spacing: 10
+        Words {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            lineHeight: 1.2
+            color: Look.soft
+            text: "Nothing you say to a model is stored or logged. The programs that see it have no internet and can't write to the disk; Linux makes sure of that. Kite goes online only to download, from Hugging Face and GitHub."
+        }
+        Repeater {
+            model: page.gaps
+            Words { required property string modelData; Layout.fillWidth: true; wrapMode: Text.Wrap; color: Look.warn; text: modelData }
+        }
+        Repeater {
+            model: page.settings.origins ?? []
+            RowLayout {
+                id: site
+                required property string modelData
+                Layout.fillWidth: true
+                Words { Layout.fillWidth: true; text: site.modelData + " may use Kite"; elide: Text.ElideMiddle }
+                Btn { text: "Stop allowing"; onClicked: win.ask({ "do": "change", "key": "origin_remove", "value": site.modelData }) }
+            }
+        }
+    }
+}

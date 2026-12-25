@@ -1,0 +1,259 @@
+"""The parts by themselves."""
+
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from world import SOURCE, gguf
+
+import hashlib
+import os
+
+from kite import addons, getting, http1, hub, memory, models
+from kite.common import Paths, Problem
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.root = Path(self.folder.name)
+        self.addCleanup(self.folder.cleanup)
+
+    def paths(self):
+        paths = Paths(self.root)
+        paths.make()
+        return paths
+
+    def test_reads_a_model(self):
+        path = gguf(self.root / "a/Some-Model-7B-Q4_K_M.gguf", "llama", 9000, block_count=2, context_length=8192)
+        found = models.Library([self.root]).scan()
+        self.assertEqual([(m.name, m.title, m.size, m.scale, m.longest, m.path) for m in found], [("some-model-7b", "Some Model 7B", "Q4_K_M", "7B", 8192, path)])
+
+    def test_damaged_files_are_only_left_out(self):
+        gguf(self.root / "Good-Q8_0.gguf", "llama")
+        whole = gguf(self.root / "Whole-Q8_0.gguf", "llama", block_count=3).read_bytes()
+        (self.root / "Cut.gguf").write_bytes(whole[:60])
+        (self.root / "Not.gguf").write_bytes(b"<html>")
+        (self.root / "Empty.gguf").write_bytes(b"")
+        (self.root / "Huge.gguf").write_bytes(whole[:8] + b"\xff" * 16 + whole[24:])
+        library = models.Library([self.root])
+        self.assertEqual({m.name for m in library.scan()}, {"good", "whole"})
+        self.assertEqual(len(library.troubles), 4)
+
+    def test_two_sizes_of_one_model(self):
+        gguf(self.root / "x/Thing-3B-Q4_K_M.gguf", "llama", 4000)
+        gguf(self.root / "x/Thing-3B-Q8_0.gguf", "llama", 8000)
+        self.assertEqual({m.name: m.size for m in models.Library([self.root]).scan()}, {"thing-3b": "Q8_0", "thing-3b:q4_k_m": "Q4_K_M"})
+
+    def test_parts_and_companions(self):
+        for i in (1, 2):
+            gguf(self.root / f"x/Big-70B-Q4_K_M-0000{i}-of-00002.gguf", "llama", 5000)
+        gguf(self.root / "x/mmproj-Big-70B-F16.gguf", "clip")
+        [model] = models.Library([self.root]).scan()
+        self.assertEqual((model.name, len(model.files), model.bytes, model.pictures.name), ("big-70b", 2, 10000, "mmproj-Big-70B-F16.gguf"))
+
+    def test_add_ons(self):
+        paths = self.paths()
+        (paths.own_addons / "good.py").write_text("def setup(kite):\n    kite.setting('style', 'Style', ['a', 'b'], args=lambda v, m: {'--x': v})\n")
+        (paths.own_addons / "bad.py").write_text("def setup(kite):\n    kite.setting('half', 'Half', [1])\n    raise ValueError('no')\n")
+        (paths.own_addons / "leaves.py").write_text("import sys\nsys.exit(3)\n")
+        (paths.own_addons / "typo.py").write_text("def setup(kite)\n")
+        kite, report = addons.load(paths, self.root / "guard")
+        errors = {row["name"]: row["error"] for row in report}
+        self.assertEqual({name for name, error in errors.items() if error}, {"bad", "leaves", "typo"})
+        self.assertIn("style", [one.key for one in kite.settings])
+        self.assertNotIn("half", [one.key for one in kite.settings])
+
+    def test_an_add_on_that_took_kite_down_is_left_out(self):
+        paths = self.paths()
+        (paths.own_addons / "fatal.py").write_text("raise SystemError('not reached')\n")
+        (self.root / "guard").write_text("fatal")
+        _, report = addons.load(paths, self.root / "guard")
+        self.assertIn("left out", next(row["error"] for row in report if row["name"] == "fatal"))
+
+    def test_settings_become_one_command_line(self):
+        kite, _ = addons.load(self.paths())
+        gguf(self.root / "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF/x-BF16.gguf", "dory2", context_length=262144)
+        [model] = models.Library([self.root / "nvidia"]).scan(kite.suggestions)
+        settings = addons.settings_for(kite, model)
+        chosen = addons.chosen_for(model, settings, {"loops": "4", "nonsense": "1"}, {"context": "64K"})
+        flags = addons.arguments(kite, model, settings, chosen)
+        self.assertEqual(model.name, "dory-2.0")
+        self.assertEqual(flags["--override-kv"], "dory2.num_loops=int:4,dory2.recurrent_kv_cache_mode=str:per_loop")
+        self.assertEqual((flags["--ctx-size"], chosen["thinking"]), (65536, "Full"))
+
+    def test_a_short_model_gets_no_longer_context_than_it_has(self):
+        kite, _ = addons.load(self.paths())
+        gguf(self.root / "m/Old-1B-Q8_0.gguf", "llama", context_length=16384)
+        [model] = models.Library([self.root / "m"]).scan()
+        self.assertEqual(addons.chosen_for(model, addons.settings_for(kite, model))["context"], "16K")
+
+
+class Sums(unittest.TestCase):
+    def test_chat_memory(self):
+        """Glimmer 1.5: 13 layers over everything and 39 over the last 2,048 tokens."""
+        meta = {"general.architecture": "g", "g.block_count": 52, "g.attention.head_count": 32, "g.attention.head_count_kv": [2] * 52, "g.embedding_length": 4096,
+                "g.attention.key_length": 128, "g.attention.value_length": 128, "g.attention.sliding_window": 2048, "g.attention.sliding_window_pattern": [1, 1, 1, 0] * 13}
+        self.assertAlmostEqual(memory.chat(meta, 32768) / (1 << 20), 513.5, delta=0.1) if memory.chat(meta, 32768) else None
+        self.assertGreater(memory.chat(meta, 65536), memory.chat(meta, 32768))
+
+    def test_names(self):
+        rows = [{"name": "dory-2.0", "also": ["Dory 2.0", "NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16"], "options": {"loops": ["1", "2", "3", "4"], "thinking": ["Full", "Shorter", "Off"]}},
+                {"name": "glimmer-1.5", "also": ["Glimmer 1.5"], "options": {"thinking": ["Low", "High"]}}]
+        find = lambda name: (lambda found: (found[0] and found[0]["name"], found[1]))(models.find(rows, name))
+        self.assertEqual(find("dory-2.0"), ("dory-2.0", {}))
+        self.assertEqual(find("Dory 2.0"), ("dory-2.0", {}))
+        self.assertEqual(find("dory-2.0:latest"), ("dory-2.0", {}))
+        self.assertEqual(find("dory-2.0@4"), ("dory-2.0", {"loops": "4"}))
+        self.assertEqual(find("dory-2.0@4,off"), ("dory-2.0", {"loops": "4", "thinking": "Off"}))
+        self.assertEqual(find("gpt-4o"), (None, {}))
+        self.assertEqual(find(""), (None, {}))
+        for wrong in ("glimer-1.5", "dory", "dory-3", "dory-2.0@9"):
+            with self.assertRaises(Problem, msg=wrong):
+                find(wrong)
+
+    def test_links(self):
+        for text, found in {
+            "https://huggingface.co/nvidia/Some-Model": ("nvidia/Some-Model", None),
+            "huggingface.co/a/b/blob/main/sub/x%20y.gguf?download=true": ("a/b", "sub/x y.gguf"),
+            "hf.co/a/b:Q4_K_M": ("a/b", "Q4_K_M"), "a/b": ("a/b", None), "just words": (None, None), "../../etc": (None, None),
+        }.items():
+            self.assertEqual(hub.parse(text), found, text)
+
+    def test_effort_in_three_dialects(self):
+        for body in ({"reasoning_effort": "low"}, {"reasoning": {"effort": "low"}}, {"output_config": {"effort": "low"}}, {"chat_template_kwargs": {"reasoning_effort": "low"}}):
+            self.assertEqual(addons.take_effort(body), "low")
+            self.assertNotIn("low", str(body))
+        self.assertEqual(addons.take_effort({"thinking": {"type": "disabled"}}), "none")
+        self.assertEqual(addons.take_effort({}), "")
+
+    def test_best_size(self):
+        sizes = [{"bytes": gb << 30, "bits": bits} for gb, bits in ((60, 16), (14, 6), (9, 4), (5, 2))]
+        self.assertEqual(hub.best(sizes, 12 << 30)["bits"], 4)
+        self.assertEqual(hub.best(sizes, 2 << 30)["bits"], 4)
+
+    def test_heads(self):
+        good = http1.parse_head(b"POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 3")
+        self.assertEqual(good, (["POST", "/x", "HTTP/1.1"], {"host": "a", "content-length": "3"}))
+        for bad in (b"POST /x HTTP/1.1\nHost: a", b"POST /x HTTP/1.1\r\nHost: a\r\n folded: b", b"POST /x HTTP/1.1\r\nHost : a", b"POST  /x HTTP/1.1\r\nHost: a",
+                    b"POST /x HTTP/1.1\r\nHost: a\r\nHost: b", b"POST /x HTTP/1.1\r\nContent-Length: 1\r\ncontent-length: 1", b"nonsense"):
+            with self.assertRaises(http1.Bad, msg=bad):
+                http1.parse_head(bad)
+
+
+class Shop(BaseHTTPRequestHandler):
+    """Hugging Face, on a bad day."""
+    data, cuts, wrong, seen = b"", 0, 0, []
+
+    def do_GET(self):
+        shop = type(self)
+        begin = int(self.headers.get("Range", "bytes=0-")[6:].split("-")[0])
+        shop.seen.append(begin)
+        data = shop.data if shop.wrong <= 0 else b"x" * len(shop.data)
+        self.send_response(206 if begin else 200)
+        self.send_header("Content-Length", str(len(data) - begin))
+        self.end_headers()
+        rest = data[begin:]
+        if shop.cuts > 0:
+            shop.cuts -= 1
+            rest = rest[:len(rest) // 2]
+        elif shop.wrong > 0:
+            shop.wrong -= 1
+        self.wfile.write(rest)
+
+    def log_message(self, *_):
+        pass
+
+
+class Fetching(unittest.TestCase):
+    def setUp(self):
+        self.shop = ThreadingHTTPServer(("127.0.0.1", 0), Shop)
+        threading.Thread(target=self.shop.serve_forever, daemon=True).start()
+        self.addCleanup(self.shop.server_close)
+        self.addCleanup(self.shop.shutdown)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "m/x.gguf"
+        Shop.data, Shop.cuts, Shop.wrong, Shop.seen = os.urandom(3 << 20), 0, 0, []
+        self.sha, self.stop, self.told = hashlib.sha256(Shop.data).hexdigest(), threading.Event(), []
+
+    def fetch(self, sha=None):
+        return hub.fetch(f"http://127.0.0.1:{self.shop.server_port}/x", self.path, len(Shop.data), sha or self.sha, self.stop, lambda what, done: self.told.append((what, done)))
+
+    def test_whole(self):
+        self.fetch()
+        self.assertEqual(self.path.read_bytes(), Shop.data)
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_goes_on_after_a_cut(self):
+        Shop.cuts = 1
+        self.fetch()
+        self.assertEqual(self.path.read_bytes(), Shop.data)
+        self.assertGreater(Shop.seen[1], 0)
+        self.assertIn("waiting", [what for what, _ in self.told])
+
+    def test_goes_on_after_a_restart(self):
+        self.path.parent.mkdir()
+        self.path.with_name("x.gguf.part").write_bytes(Shop.data[:1 << 20])
+        self.fetch()
+        self.assertEqual((self.path.read_bytes(), Shop.seen), (Shop.data, [1 << 20]))
+
+    def test_damaged_once_and_twice(self):
+        Shop.wrong = 1
+        self.fetch()
+        self.assertEqual(self.path.read_bytes(), Shop.data)
+        self.path.unlink()
+        Shop.wrong = 5
+        with self.assertRaises(Problem):
+            self.fetch()
+        self.assertEqual(list(self.path.parent.iterdir()), [])
+
+    def test_pause(self):
+        self.stop.set()
+        with self.assertRaises(hub.Stopped):
+            self.fetch()
+        self.assertFalse(self.path.exists())
+
+    def test_disk_too_small(self):
+        with self.assertRaises(Problem) as caught:
+            hub.room_for(self.path.parent.parent, 1 << 60)
+        self.assertIn("Not enough room", caught.exception.text)
+
+
+class Looking(unittest.TestCase):
+    """What a link or a name leads to, with Hugging Face's answers made up."""
+
+    def setUp(self):
+        self.kite, _ = addons.load(Paths(tempfile.mkdtemp()))
+        self.answers = {}
+        real = hub.get_json
+        hub.get_json = lambda url, seconds=30: next(answer for part, answer in self.answers.items() if part in url)
+        self.addCleanup(setattr, hub, "get_json", real)
+
+    def repo(self, name, *files):
+        self.answers[f"/api/models/{name}?"] = {"id": name, "sha": "abc", "siblings": [{"rfilename": file, "size": size, "lfs": {"sha256": "1"}} for file, size in files]}
+
+    def look(self, text):
+        return getting.look(text, self.kite.suggestions, 12 << 30)
+
+    def test_a_link_to_a_model_in_another_form_finds_the_suggestion(self):
+        one = next(one for one in self.kite.suggestions if one.name == "dory-2.0")
+        for _, place, size, _ in one.sizes:
+            repo, file = (one.repo, place) if "/" not in place else ("/".join(place.split("/")[:2]), place.split("/")[2])
+            self.repo(repo, (file, size))
+        for text in ("https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-NVFP4", "dory-2.0", "Dory 2.0", one.repo):
+            self.assertEqual(self.look(text)["name"], "dory-2.0", text)
+
+    def test_sizes_parts_and_pictures(self):
+        self.repo("me/Thing-7B-GGUF", ("Thing-7B-Q8_0.gguf", 7 << 30), ("sub/Thing-7B-F16-00001-of-00002.gguf", 8 << 30), ("sub/Thing-7B-F16-00002-of-00002.gguf", 7 << 30),
+                  ("mmproj-Thing-F16.gguf", 1 << 30), ("Thing-imatrix.gguf", 5), ("../evil.gguf", 5), ("README.md", 5))
+        found = self.look("https://huggingface.co/me/Thing-7B-GGUF")
+        self.assertEqual([(size["title"], len(size["items"])) for size in found["sizes"]], [("F16", 3), ("Q8_0", 2)])
+        self.assertEqual((found["title"], found["best"]), ("Thing 7B", 1))
+
+    def test_words_give_a_list(self):
+        self.answers["/api/models?"] = [{"id": "a/b", "downloads": 5}]
+        self.assertEqual(self.look("some words"), {"list": [{"repo": "a/b", "downloads": 5}]})

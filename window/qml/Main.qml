@@ -1,0 +1,240 @@
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Templates as T
+
+T.ApplicationWindow {
+    id: win
+    width: 1080
+    height: 820
+    minimumWidth: 380
+    minimumHeight: 420
+    visible: true
+    title: "Kite"
+    color: Look.ground
+
+    property string open: ""      // what the user chose to see
+    property string awaited: ""   // the name of a model on its way, to show once it is here
+    property real scrolled: 0
+    property string said: ""
+    readonly property var models: kite.state.models ?? []
+    readonly property var coming: kite.state.getting ?? []
+    readonly property alias modelIds: ids.list
+    readonly property alias gettingIds: gets.list
+    Stable { id: ids; from: win.models.map(one => one.id) }
+    Stable { id: gets; from: win.coming.map(one => one.id) }
+
+    function model(id: string): var { return models.find(one => one.id === id) ?? {}; }
+    function getting_(id: string): var { return coming.find(one => one.id === id) ?? {}; }
+    readonly property string shown: {
+        if (open === "add" || open === "settings")
+            return open;
+        if (open.startsWith("getting:")) {
+            if (coming.some(one => "getting:" + one.id === open))
+                return open;
+            const here = models.find(one => one.name === awaited);
+            if (here)
+                return here.id;
+        } else if (models.some(one => one.id === open)) {
+            return open;
+        }
+        const busy = models.find(one => one.state !== "off");
+        return busy ? busy.id : models.length ? models[0].id : coming.length ? "getting:" + coming[0].id : "add";
+    }
+    readonly property string kind: shown === "add" || shown === "settings" ? shown : shown.startsWith("getting:") ? "getting" : "model"
+    onShownChanged: { flick.contentY = 0; menu.close(); }
+
+    function show_(what: string): void { open = what; if (what.startsWith("getting:")) awaited = getting_(what.slice(8)).name ?? ""; }
+    function follow(id: string, name: string): void { awaited = name; open = "getting:" + id; }
+    function say(text: string): void { said = text; quiet.restart(); }
+    // Most problems have a card of their own; the rest is said at the foot.
+    function ask(wish: var): void {
+        kite.ask(wish, (value, error) => { if (error && !(kite.state.troubles ?? []).length) say(error); });
+    }
+    function load(id: string): void { ask({ "do": "load", "model": id }); }
+    function act(wish: var): void {
+        const plain = Object.assign({}, wish);
+        delete plain.label;
+        ask(plain);
+    }
+    function step(by: int): void {
+        const at = modelIds.indexOf(shown) + by;
+        if (at >= 0 && at < modelIds.length)
+            open = modelIds[at];
+    }
+    Timer { id: quiet; interval: 9000; onTriggered: win.said = "" }
+
+    readonly property bool typing: !!activeFocusItem && "cursorPosition" in activeFocusItem
+    Shortcut { sequence: "Shift+Escape"; onActivated: win.ask({ "do": "unload" }) }
+    Shortcut { sequence: "Ctrl+Return"; onActivated: if (win.kind === "model") win.load(win.shown) }
+    Shortcut { sequence: "Up"; enabled: !win.typing; onActivated: win.step(-1) }
+    Shortcut { sequence: "Down"; enabled: !win.typing; onActivated: win.step(1) }
+    Shortcut { sequence: "N"; enabled: !win.typing; onActivated: { win.open = "add"; pageLoader.item.start(); } }
+    Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: win.close() }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
+    Shortcut { sequences: ["Ctrl++", "Ctrl+="]; onActivated: kite.larger(1) }
+    Shortcut { sequence: "Ctrl+-"; onActivated: kite.larger(-1) }
+    Shortcut { sequence: "Ctrl+0"; onActivated: kite.larger(0) }
+
+    MouseArea { anchors.fill: parent; onPressed: nowhere.forceActiveFocus() }
+
+    Item {
+        id: content
+        width: win.width / kite.zoom
+        height: win.height / kite.zoom
+        scale: kite.zoom
+        transformOrigin: Item.TopLeft
+        readonly property bool narrow: width < 760
+        readonly property bool wide: width >= 1500
+        readonly property real beginning: Math.round((width - 1500) / 2)
+        Item { id: nowhere; focus: true }
+
+        // Narrow: the list is behind the name at the top.
+        Rectangle {
+            id: top
+            visible: content.narrow && kite.ready
+            width: parent.width
+            height: visible ? 52 : 0
+            color: Look.side
+            Btn {
+                x: 8
+                y: 7
+                kind: "quiet"
+                mark: "down"
+                text: win.kind === "model" ? win.model(win.shown).title ?? "Kite" : win.kind === "getting" ? win.getting_(win.shown.slice(8)).title ?? "Kite" : "Kite"
+                onClicked: menu.open()
+            }
+            Row {
+                y: 7
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                Btn { kind: "quiet"; mark: "plus"; hint: "Add a model"; onClicked: win.show_("add") }
+                Btn { kind: "quiet"; mark: "gear"; hint: "Settings"; onClicked: win.show_("settings") }
+            }
+        }
+        T.Popup {
+            id: menu
+            x: 0
+            y: 0
+            width: Math.min(300, content.width - 40)
+            height: content.height
+            modal: true
+            focus: true
+            closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
+            T.Overlay.modal: Rectangle { color: "#99000000" }
+            contentItem: Side {}
+        }
+        Side {
+            id: side
+            visible: !content.narrow && kite.ready
+            loose: content.wide
+            x: loose ? content.beginning : 0
+            y: loose ? 34 : 0
+            width: loose ? 250 : 236
+            height: loose ? Math.min(content.height - 68, Math.max(implicitHeight, 420)) : content.height
+        }
+
+        Flickable {
+            id: flick
+            readonly property real margin: content.narrow ? 20 : 38
+            visible: kite.ready
+            x: content.wide ? content.beginning + 270 : content.narrow ? 0 : side.width
+            y: top.height
+            width: content.wide ? 1230 : content.width - x
+            height: content.height - y
+            contentHeight: columns.height + (content.narrow ? 44 : 72)
+            contentY: win.scrolled
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+            T.ScrollBar.vertical: Bar { parent: content; x: content.width - width; y: flick.y; height: flick.height }
+            RowLayout {
+                id: columns
+                readonly property real most: 860
+                x: content.wide ? 0 : Math.max(flick.margin, Math.round((flick.width - most) / 2))
+                y: content.narrow ? 22 : 34
+                width: content.wide ? parent.width : Math.min(most, flick.width - 2 * flick.margin)
+                spacing: 20
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignTop
+                    spacing: 20
+                    // What belongs to no model in particular is said on every page but a model's, which shows it itself.
+                    Repeater {
+                        model: win.kind === "model" ? [] : (kite.state.troubles ?? []).filter(one => one.model === "")
+                        Trouble { required property var modelData; trouble: modelData }
+                    }
+                    Loader {
+                        id: pageLoader
+                        Layout.fillWidth: true
+                        sourceComponent: win.kind === "add" ? addPage : win.kind === "settings" ? settingsPage : win.kind === "getting" ? gettingPage : modelPage
+                    }
+                    Repeater {
+                        model: win.kind === "model" ? kite.state.notes ?? [] : []
+                        RowLayout {
+                            id: note
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Words { Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 13; color: Look.soft; text: note.modelData.text }
+                            Btn { visible: !!note.modelData.origin; text: "Allow it"; onClicked: win.ask({ "do": "change", "key": "origin_add", "value": note.modelData.origin }) }
+                            Btn { kind: "quiet"; mark: "close"; hint: "Hide this"; onClicked: win.ask({ "do": "dismiss", "trouble": "notes" }) }
+                        }
+                    }
+                }
+                ColumnLayout {
+                    visible: content.wide && (win.kind === "model" || win.kind === "getting")
+                    Layout.preferredWidth: 400
+                    Layout.maximumWidth: 400
+                    Layout.alignment: Qt.AlignTop
+                    Connect {
+                        name: win.kind === "model" ? win.model(win.shown).name ?? "" : win.getting_(win.shown.slice(8)).name ?? ""
+                        choices: win.kind === "model" ? (win.model(win.shown).settings ?? []).find(one => one.names) ?? null : null
+                    }
+                }
+            }
+        }
+        Component { id: modelPage; ModelPage { model: win.model(win.shown); wide: content.wide } }
+        Component { id: gettingPage; GettingPage { one: win.getting_(win.shown.slice(8)); wide: content.wide } }
+        Component { id: addPage; AddPage { wide: content.wide } }
+        Component { id: settingsPage; SettingsPage { wide: content.wide } }
+
+        // The service starts within a moment; only a longer wait is worth a word.
+        Column {
+            id: waiting
+            property int time: 0
+            Timer { running: !kite.ready; repeat: true; interval: 500; onTriggered: waiting.time++; onRunningChanged: if (!running) waiting.time = 0 }
+            anchors.centerIn: parent
+            width: Math.min(520, parent.width - 48)
+            visible: !kite.ready && time > 2
+            spacing: 10
+            Title { width: parent.width; text: waiting.time > 20 ? "Kite's service doesn't start" : "Starting Kite" }
+            Words { width: parent.width; visible: waiting.time > 20; wrapMode: Text.Wrap; color: Look.soft; text: "Look at it in a terminal with: systemctl --user status kite" }
+        }
+
+        // Said once, at the foot: a removed model that can come back, or a problem.
+        Column {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 20
+            width: Math.min(560, parent.width - 40)
+            spacing: 8
+            component Notice: Rectangle {
+                id: notice
+                property string text
+                property string action
+                signal pressed()
+                width: parent.width
+                height: Math.max(52, words.implicitHeight + 28)
+                radius: Look.round
+                color: Look.hover
+                border.width: 1
+                border.color: Look.edge
+                Words { id: words; x: 18; width: parent.width - 36 - button.width; anchors.verticalCenter: parent.verticalCenter; text: notice.text; wrapMode: Text.Wrap }
+                Btn { id: button; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; kind: notice.action ? "plain" : "quiet"; mark: notice.action ? "" : "close"; text: notice.action; onClicked: notice.pressed() }
+            }
+            Repeater {
+                model: kite.state.removed ?? []
+                Notice { required property var modelData; text: modelData.title + " is removed."; action: "Undo"; onPressed: kite.ask({ "do": "undo", "removed": modelData.id }) }
+            }
+            Notice { visible: win.said !== ""; text: win.said; onPressed: win.said = "" }
+        }
+    }
+}

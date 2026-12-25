@@ -1,0 +1,200 @@
+import QtQuick
+import QtQuick.Layouts
+
+// One model: how it is doing, how to use it, and its settings.
+ColumnLayout {
+    id: page
+    property var model: ({})
+    property bool wide: false
+    property bool more: false
+    readonly property string how: model.state ?? "off"
+    readonly property bool there: ["ready", "writing", "measuring"].includes(how)
+    readonly property var last: model.last ?? null
+    readonly property real live: model.live ?? 0
+    readonly property var visibleKeys: (model.settings ?? []).filter(one => !one.more).map(one => one.key)
+    readonly property var moreKeys: (model.settings ?? []).filter(one => one.more).map(one => one.key)
+    readonly property var coming: model.engine?.getting ?? null // its engine, on its way
+    function setting(key: string): var { return (model.settings ?? []).find(one => one.key === key) ?? {}; }
+    spacing: 20
+
+    GridLayout {
+        Layout.fillWidth: true
+        columns: page.width >= 560 ? 2 : 1
+        columnSpacing: 24
+        rowSpacing: 16
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            Title { Layout.fillWidth: true; text: page.model.title ?? "" }
+            Words {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: Look.soft
+                text: [page.model.scale, page.model.maker ? "by " + page.model.maker : "", page.model.text, page.model.size].filter(part => part).join(", ")
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                spacing: 9
+                Rectangle {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 5
+                    implicitWidth: 8
+                    implicitHeight: 8
+                    radius: 4
+                    color: page.there ? Look.good : page.how === "off" ? Look.edge : Look.accent
+                    SequentialAnimation on opacity {
+                        running: page.how === "loading" || page.how === "writing"
+                        loops: Animation.Infinite
+                        NumberAnimation { to: 0.35; duration: 600 }
+                        NumberAnimation { to: 1; duration: 600 }
+                        onStopped: parent.opacity = 1
+                    }
+                }
+                Words {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    figures: true
+                    text: {
+                        const m = page.model, quiet = kite.state.settings?.quiet ?? "15";
+                        switch (page.how) {
+                        case "loading": return "Loading, " + m.loading_for + " s." + (m.loads_in ? " Last time it took " + Math.round(m.loads_in) + " s." : "");
+                        case "writing": return page.live > 0 ? "Writing, " + page.live + " tokens/s" : "Reading what the app sent";
+                        case "measuring": return "Writing a made-up text to measure its speed";
+                        case "leaving": return "Leaving the card after the reply under way";
+                        case "ready": return "Ready." + (quiet === "0" ? "" : m.quiet_in >= 0 && m.quiet_in < Number(quiet) * 60 - 60 ? " Leaves the card in " + Say.lasting(m.quiet_in) + " if no app needs it." : " Leaves the card after " + kite.state.settings.quiet_choices[quiet] + " without a request.");
+                        }
+                        if (page.coming)
+                            return page.coming.error ? page.coming.error : "Getting its engine ready" + (page.coming.left ? ", about " + Say.lasting(Math.max(60, page.coming.left)) + " left." : ".");
+                        if (!m.engine?.ready)
+                            return m.engine?.made ? "Needs its engine first: " + m.engine.title + ", made on this PC in about 7 minutes." : "Needs llama.cpp first, 640 MB.";
+                        return m.note || "Not on the card. It loads by itself when an app asks for it.";
+                    }
+                }
+            }
+        }
+        Row {
+            Layout.alignment: Qt.AlignTop
+            spacing: 8
+            Btn { visible: page.how === "ready"; text: "Measure speed"; hint: "Writes a made-up text for a few seconds"; onClicked: win.ask({ "do": "measure", "model": page.model.id }) }
+            Btn { visible: page.there; kind: "strong"; text: "Unload"; hint: "Frees the card (Shift+Esc)"; onClicked: win.ask({ "do": "unload", "model": page.model.id }) }
+            Btn { visible: page.how === "loading"; text: "Stop"; onClicked: win.ask({ "do": "unload", "model": page.model.id }) }
+            Btn { visible: page.how === "off" && !!page.model.engine?.ready; kind: "strong"; text: "Load"; hint: "Ctrl+Enter"; onClicked: win.load(page.model.id) }
+            Btn { visible: page.how === "off" && !page.model.engine?.ready && (!page.coming || page.coming.error !== ""); kind: "strong"; text: page.coming ? "Try again" : "Get it"; onClicked: win.ask({ "do": "engine", "model": page.model.id }) }
+            Btn { visible: !!page.coming; text: "Cancel"; onClicked: win.ask({ "do": "cancel", "getting": page.coming.id }) }
+        }
+    }
+
+    Rectangle {
+        readonly property var step: page.coming?.engine ?? null
+        visible: !!step && !page.coming.error
+        Layout.fillWidth: true
+        implicitHeight: 6
+        radius: 3
+        color: Look.raised
+        Rectangle { width: parent.width * (parent.step?.done ?? 0) / Math.max(1, parent.step?.total ?? 1); height: 6; radius: 3; color: Look.accent; visible: width > 2 }
+    }
+    Repeater {
+        model: (kite.state.troubles ?? []).filter(one => one.model === "" || one.model === "card" || one.model === page.model.id)
+        Trouble { required property var modelData; trouble: modelData }
+    }
+    Words {
+        visible: (page.model.spill ?? 0) > 0
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        color: Look.warn
+        text: Say.size(page.model.spill ?? 0) + " of it didn't fit on the card and runs from normal memory, so it writes slower."
+    }
+    Words {
+        visible: !!page.model.error
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        color: Look.warn
+        text: "An add-on for this model has an error, so its settings are off: " + page.model.error
+    }
+
+    Card {
+        title: ""
+        GridLayout {
+            Layout.fillWidth: true
+            columns: 2
+            uniformCellWidths: true
+            columnSpacing: 24
+            component Figure: ColumnLayout {
+                id: number
+                property string title
+                property string value
+                property string unit
+                property string note
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignTop
+                spacing: 6
+                Words { text: number.title; font.pixelSize: 13; color: Look.soft }
+                Row {
+                    spacing: 6
+                    Words { id: figure; text: number.value; font.pixelSize: 28; font.letterSpacing: -0.5; weight: 600; optical: 28; figures: true }
+                    Words { anchors.baseline: figure.baseline; text: number.unit; color: Look.soft }
+                }
+                Words { Layout.fillWidth: true; text: number.note; wrapMode: Text.Wrap; font.pixelSize: 13; color: Look.faint }
+            }
+            Figure {
+                title: "Writing speed"
+                value: page.how === "writing" && page.live > 0 ? page.live : page.last ? Say.speed(page.last.speed) : page.model.measured ? Say.speed(page.model.measured) : "–"
+                unit: value === "–" ? "" : "tokens/s"
+                note: page.how === "writing" && page.live > 0 ? "Right now" : page.last ? "In the last reply, " + Say.many(page.last.wrote) + " tokens long" : page.model.measured ? "Measured with these settings" : "Shown once it writes something"
+            }
+            Figure {
+                title: "Wait before it writes"
+                value: page.last ? Say.speed(page.last.wait) : "–"
+                unit: value === "–" ? "" : "s"
+                note: page.last ? "It read " + Say.many(page.last.read) + " new tokens first" : "The time it takes to read what the app sent"
+            }
+        }
+    }
+
+    Connect { visible: !page.wide; name: page.model.name ?? ""; choices: (page.model.settings ?? []).find(one => one.names) ?? null }
+
+    Card {
+        title: "Settings"
+        spacing: 20
+        Stable { id: usual; from: page.visibleKeys }
+        Repeater {
+            model: usual.list
+            SettingRow { required property string modelData; Layout.fillWidth: true; setting: page.setting(modelData); modelId: page.model.id ?? "" }
+        }
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Look.line }
+        Words {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            font.pixelSize: 13
+            lineHeight: 1.15
+            color: page.model.short > 0 && !page.there ? Look.warn : Look.faint
+            text: {
+                const m = page.model, need = m.need ?? {};
+                const all = "With these settings it needs " + Say.size(need.total ?? 0) + " of the card, " + Say.size(need.chat ?? 0) + " of that for the chat.";
+                if (m.short > 0 && !page.there)
+                    return all + " That is " + Say.size(m.short) + " more than is free now, so part of it would run from normal memory and write slower.";
+                return all + (page.there ? "" : " It fits.");
+            }
+        }
+        Link { text: page.more ? "Less" : "More"; onClicked: page.more = !page.more }
+        Stable { id: rare; from: page.more ? page.moreKeys : [] }
+        Repeater {
+            model: rare.list
+            SettingRow { required property string modelData; Layout.fillWidth: true; setting: page.setting(modelData); modelId: page.model.id ?? "" }
+        }
+        ColumnLayout {
+            visible: page.more
+            Layout.fillWidth: true
+            spacing: 10
+            Words {
+                Layout.fillWidth: true
+                wrapMode: Text.WrapAnywhere
+                font.pixelSize: 13
+                color: Look.faint
+                text: (page.model.file ?? "") + "\nRuns on " + (page.model.engine?.title ?? "") + " " + (page.model.engine?.version ?? "")
+            }
+            Btn { kind: "danger"; text: "Remove from this PC, frees " + (page.model.text ?? ""); onClicked: win.ask({ "do": "remove", "model": page.model.id }) }
+        }
+    }
+}

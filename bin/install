@@ -1,0 +1,49 @@
+#!/usr/bin/bash
+# Installs Kite for this user, or brings an installed one up to date.
+set -euo pipefail
+here=$(dirname "$(dirname "$(readlink -f "$0")")")
+to=$HOME/.local/lib/kite
+units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+apps=$HOME/.local/share/applications
+icons=$HOME/.local/share/icons/hicolor/scalable/apps
+
+if [ "${1:-}" = "--remove" ]; then
+  systemctl --user disable --now kite.service 2>/dev/null || true
+  rm -rf "$to" "$units/kite.service" "$apps/kite.desktop" "$icons/kite.svg"
+  [ "$(readlink "$HOME/.local/bin/kite" 2>/dev/null)" = "$to/bin/kite" ] && rm "$HOME/.local/bin/kite"
+  systemctl --user daemon-reload
+  echo "Kite is gone. Its models are still in ~/.local/share/kite and its settings in ~/.config/kite."
+  exit
+fi
+
+for program in python3 bwrap nvidia-smi cmake g++; do
+  command -v "$program" >/dev/null || { echo "Kite needs $program." >&2; exit 1; }
+done
+
+cmake -S "$here/window" -B "$here/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
+cmake --build "$here/build" -j >/dev/null
+
+# Beside the old one first, so there is never half of it.
+rm -rf "$to.new"
+mkdir -p "$to.new/bin" "$HOME/.local/bin" "$units" "$apps" "$icons"
+cp -r "$here/kite" "$here/addons" "$here/share" "$to.new/"
+mkdir "$to.new/window" && cp -r "$here/window/qml" "$to.new/window/"
+cp "$here/bin/kite" "$here/build/kite-window" "$to.new/bin/"
+find "$to.new" -name __pycache__ -prune -exec rm -rf {} +
+rm -rf "$to"
+mv "$to.new" "$to"
+ln -sfn "$to/bin/kite" "$HOME/.local/bin/kite"
+sed "s|^Exec=kite|Exec=$HOME/.local/bin/kite|" "$here/share/kite.desktop" > "$apps/kite.desktop"
+cp "$here/share/kite.svg" "$icons/kite.svg"
+cp "$here/share/kite.service" "$units/kite.service"
+update-desktop-database "$apps" 2>/dev/null || true
+gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+
+systemctl --user daemon-reload
+systemctl --user enable --quiet kite.service
+systemctl --user restart kite.service
+for _ in $(seq 50); do
+  [ -S "${XDG_RUNTIME_DIR:-/run/user/$UID}/kite/control.sock" ] && break
+  sleep 0.1
+done
+echo "Kite is installed. Open it from the app launcher, or type: kite"

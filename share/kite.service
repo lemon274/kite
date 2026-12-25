@@ -1,0 +1,29 @@
+[Unit]
+Description=Kite, runs language models on this PC
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+ExecStart=%h/.local/bin/kite serve
+Restart=on-failure
+RestartSec=2
+
+# Nothing said to a model may end up on the disk: no output to the journal, no
+# copy of the memory after a crash, no swapping.
+StandardOutput=null
+StandardError=null
+LimitCORE=0
+MemorySwapMax=0
+
+# When normal memory runs out, only the model goes.
+OOMPolicy=continue
+KillMode=control-group
+TimeoutStopSec=20
+
+# Kite locks its programs in itself, with bubblewrap. These options look like
+# they would help, but they stop bubblewrap from working, and then no model
+# loads: ProtectKernelTunables, ProtectProc, PrivateDevices, RestrictNamespaces,
+# ProtectControlGroups, NoNewPrivileges with a setuid bwrap.
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,129 @@
+# Kite
+
+Runs language models on this PC and gives your other apps one address for all
+of them. That is all it does: no chat window, and nothing is ever saved.
+
+- **Dory 2.0**, NVIDIA's looped model, with one to four loops
+- **Glimmer 1.5**, Meta's 30B model for code
+- any other model llama.cpp can run
+
+Open **Kite** from the app launcher, press **Get it**, and point an app at
+`http://127.0.0.1:8085/v1` with the name `dory-2.0` or `glimmer-1.5`. It works
+like OpenAI's API and needs no key. The model loads when an app asks for it, and
+leaves the card after 15 minutes without a request.
+
+## From the terminal
+
+```
+kite add dory-2.0          get a model; a Hugging Face link works too
+kite list                  the models here, and what apps call them
+kite load dory-2.0@4       put one on the card, here with four loops
+kite speed dory-2.0        measure it
+kite set dory-2.0 loops 3  change a setting
+kite unload                take it off the card
+kite update                look for a newer llama.cpp and get it
+```
+
+An app can choose a setting itself, with an `@` in the model's name:
+`dory-2.0@4`, `glimmer-1.5@low`.
+
+## Adding a feature
+
+Everything Kite knows about a model or an engine is a small Python file. Kite's
+own are in `addons/`. Put yours in `~/.config/kite/addons/`, then run
+`kite reload`. The window draws the settings by itself. A file with the same
+name as one of Kite's replaces it.
+
+A setting that becomes an option of llama.cpp:
+
+```python
+def setup(kite):
+    kite.setting("experts", "Experts in normal memory", [0, 8, 16, 24], default=0, more=True,
+                 models=lambda model: model.fact("expert_count"),
+                 help="More of them leaves room for a longer context.",
+                 args=lambda count, model: {"--n-cpu-moe": count})
+```
+
+Something that looks at every request before the model does:
+
+```python
+def setup(kite):
+    kite.on_request(short)
+
+def short(request):
+    request.body.setdefault("max_tokens", 2000)
+```
+
+A new model that needs its maker's own llama.cpp. Kite fetches exactly that
+version and builds it, locked in and without a connection:
+
+```python
+from kite.addons import Git
+
+def setup(kite):
+    kite.engine("nova", "Nova's llama.cpp", kinds=["nova"], source=Git(
+        "https://github.com/someone/llama.cpp.git", "0123456789abcdef0123456789abcdef01234567"))
+```
+
+What `setup(kite)` can call:
+
+| | |
+|---|---|
+| `kite.setting(key, title, choices, ...)` | A choice for each model. `args(value, model)` gives options for the engine, and changing it reloads the model. `request(value, request)` changes each request, without a reload. `models` says which models have it, `more=True` puts it under More, `names=True` lists `model@choice` for apps, `table` adds rows that compare the choices. |
+| `kite.engine(key, title, source, kinds)` | A program that runs models: `Release(...)` for ready-made files on GitHub, `Git(...)` for one to build. |
+| `kite.flags(kinds, make)` | Options a kind of model always starts with. |
+| `kite.memory(kinds, count)` | How much of the card a chat takes, when Kite's own sum isn't right for it. |
+| `kite.on_request(look)` | Sees each request, and may change `request.body`. |
+| `kite.suggest(name, title, ...)` | A model on the first screen. |
+| `kite.neighbour(unit, title, free)` | Another program that uses the card, and the command that makes it let go. |
+
+A mistake in an add-on switches off that add-on, not Kite. The reason is under
+Settings, and in `kite status`.
+
+## Nothing is saved
+
+Four programs, and only two of them ever see a chat:
+
+```
+apps ──► door ──► engine (llama.cpp, one for each loaded model)
+          │
+          └ names and numbers only ─► service ◄── window, kite in the terminal
+```
+
+- The **door** answers the apps, and the **engine** runs the model. Both are
+  locked in with bubblewrap: no internet, no home folder, and no place to write
+  a file. The door checks that at each start, and doesn't open if it can.
+- What an engine prints could quote a chat, so it goes nowhere.
+- The **service** loads, downloads and keeps the settings. It hears from the door
+  which model is wanted and how fast it wrote, never what was said.
+- Nothing is swapped to the disk, and a crash leaves no copy of the memory.
+  Before the PC sleeps Kite takes the models off the card, since NVIDIA's driver
+  would otherwise write the card's memory to `/var/tmp`.
+- Only programs of this user can use the address. Web pages can't, unless you
+  allow one.
+
+Kite connects to Hugging Face and GitHub when you look for a model or get
+something, and never otherwise.
+
+## Installing
+
+```
+bin/install
+```
+
+It needs an NVIDIA card, `python`, `bubblewrap` and Qt 6; building Dory's engine
+also needs `cuda`, `cmake`, `git` and `gcc`. Everything goes to `~/.local`:
+
+| | |
+|---|---|
+| `~/.local/lib/kite` | the program |
+| `~/.local/share/kite` | models and engines |
+| `~/.config/kite` | settings and your own add-ons |
+
+`bin/install --remove` takes it away again and leaves models and settings alone.
+
+## Working on it
+
+`bin/test` runs the tests: the real service, door and sandbox, with a made-up
+engine and card. The window is QML in `window/qml`, read when it opens, so
+changing it needs no compiler. After any other change, run `bin/install`.
