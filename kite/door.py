@@ -43,7 +43,7 @@ class Door:
         self.active = {}   # request number -> (engine number, the connections to end)
         self.live = {}     # engine number -> pieces written since the last tick
         self.control = control
-        self.troubles, self.off = set(), set()
+        self.troubles, self.off, self.measuring = set(), set(), None
 
     # ------------------------------------------------ talking to the service
 
@@ -67,7 +67,7 @@ class Door:
                     if engine == message["end"]:
                         stop()
             elif "measure" in message:
-                asyncio.create_task(self.measure(message["measure"], message["socket"], message["name"]))
+                self.measuring = asyncio.create_task(self.measure(message["measure"], message["socket"], message["name"]))
         os._exit(0)  # the service is gone
 
     async def ask(self, **message):
@@ -78,8 +78,9 @@ class Door:
         try:
             return await waiting
         except asyncio.CancelledError:
-            # The app left at the very moment the model was given to it.
-            if waiting.done() and not waiting.cancelled() and waiting.result().get("engine"):
+            if not waiting.done() or waiting.cancelled():
+                self.tell(left=number)       # so no model is loaded for nobody
+            elif waiting.result().get("engine"):     # it left at the very moment it was given the model
                 self.tell(done=waiting.result()["engine"])
             raise
         finally:
@@ -208,18 +209,33 @@ class Door:
             return http1.answer(200, {"status": "ok", "kite": "Runs language models. Apps use /v1/chat/completions."}, allowed)
         raise http1.Bad(404, f"Kite has nothing at {path[:100]}.")
 
-    async def hook(self, function, *values):
-        """An add-on's function, on the side, so a slow one can't hold up the others."""
+    async def hook(self, function, request, *values):
+        """An add-on's function, on the side, so a slow one can't hold up the
+        others. It works on a copy: what a failing one did to it is forgotten."""
+        trial, ran = Request(request.path, None), False
+        trial.model, trial.chosen = request.model, dict(request.chosen)
+
+        def careful():
+            nonlocal ran
+            trial.body = json.loads(json.dumps(request.body))
+            function(*values, trial)
+            ran = True
+            if not isinstance(trial.body, dict):
+                raise TypeError
+            json.dumps(trial.body)
+
         try:
-            await asyncio.wait_for(asyncio.to_thread(function, *values), 3)
+            await asyncio.wait_for(asyncio.to_thread(careful), 3)
+            request.body = trial.body
+            return True
         except asyncio.TimeoutError:
             # Its thread can't be stopped, so there had better not be more of them.
             self.off.add(function)
             self.blame(function, "It took longer than 3 seconds, so it is off until the add-ons are read again")
-            raise
-        except Exception as error:
-            self.blame(function, f"It failed during a request: {where(error)}")
-            raise
+        except (Exception, SystemExit) as error:
+            reason = "what it made of the request isn't JSON" if ran else where(error)
+            self.blame(function, f"It failed during a request, which went on without it: {reason}")
+        return False
 
     def blame(self, function, text):
         name = getattr(function, "__module__", "").removeprefix("kite_addon_")
@@ -239,15 +255,18 @@ class Door:
         request = Request(path, body)
         name = body.get("model") if body else ""
         name = name if isinstance(name, str) and len(name) < 300 else ""
-        request.model, request.chosen = models.find(self.state["models"], name)
-        changed = False
+        unknown, changed = None, False
+        try:
+            request.model, request.chosen = models.find(self.state["models"], name)
+        except Problem as problem:
+            unknown = problem      # an add-on may still give it another name
         for look in [look for look in self.kite.hooks if look not in self.off] if body is not None else ():
-            try:
-                before = raw if not changed else json.dumps(request.body)
-                await self.hook(look, request)
-                changed = True
-            except Exception:
-                request.body = json.loads(before)
+            changed = await self.hook(look, request) or changed
+        if changed and request.body.get("model") != name:
+            name = str(request.body.get("model") or "")[:300]
+            request.model, request.chosen = models.find(self.state["models"], name)
+        elif unknown:
+            raise unknown
 
         # From here on the app may leave at any moment, and then nothing more is done for it.
         gone = asyncio.create_task(self.watch(reader))
@@ -281,12 +300,7 @@ class Door:
                 for id_, label in grant["settings"].items():
                     one = self.by_id.get(id_)
                     if one and one.request and label in one.choices and one.request not in self.off:
-                        before = json.dumps(request.body)
-                        try:
-                            await self.hook(one.request, one.choices[label], request)
-                        except Exception:
-                            request.body = json.loads(before)
-                        changed = True
+                        changed = await self.hook(one.request, request, one.choices[label]) or changed
                 raw = json.dumps(request.body).encode() if changed else raw
             from_engine, to_engine = await asyncio.open_unix_connection(grant["socket"], limit=1 << 20)
 

@@ -7,13 +7,12 @@ can't write a file; the others run in the service, which never sees a request.
 """
 
 import importlib.util
-import json
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from .common import where
+from .common import told
 
 
 @dataclass
@@ -102,6 +101,7 @@ class Kite:
     def __init__(self):
         self.engines, self.settings, self.flag_makers, self.memories = [], [], [], []
         self.hooks, self.suggestions, self.neighbours = [], [], []
+        self.wrong = {}           # add-on -> the error one of its functions made
 
     def engine(self, key, title, source, **more):
         self._replace(self.engines, Engine(key, title, source, **more))
@@ -117,14 +117,14 @@ class Kite:
 
     def flags(self, kinds, make):
         """Options a kind of model always starts with: make(model, chosen) -> {"--option": value}."""
-        self.flag_makers.append((kinds, make))
+        self.flag_makers.append((kinds, make, self.addon))
 
     def memory(self, kinds, count):
         """The size of the chat on the card: count(model, chosen, tokens) -> bytes."""
-        self.memories.append((kinds, count))
+        self.memories.append((kinds, count, self.addon))
 
     def on_request(self, look):
-        """look(request) may change request.body, .chosen or .model before a model is picked."""
+        """look(request) sees each request and may change request.body, also the model's name in it."""
         self.hooks.append(look)
 
     def suggest(self, name, title, **more):
@@ -145,54 +145,69 @@ LISTS = ("engines", "settings", "flag_makers", "memories", "hooks", "suggestions
 def load(paths, guard=None):
     """All add-ons, and what was wrong with those that didn't load."""
     kite, report = Kite(), []
-    files = {file.stem: file for folder in (paths.addons, paths.own_addons) if Path(folder).is_dir() for file in sorted(Path(folder).glob("*.py"))}
+    ours, own_ones = ({file.stem: file for file in sorted(Path(folder).glob("*.py"))} if Path(folder).is_dir() else {} for folder in (paths.addons, paths.own_addons))
+    files = {**ours, **own_ones}
     stuck = guard.read_text().strip() if guard and guard.exists() else ""
     for name, file in files.items():
-        own = file.parent == Path(paths.own_addons)
+        own = name in own_ones
         if name == stuck and own:
             report.append({"name": name, "own": own, "error": "Kite stopped while it was loading this one, so it is left out. Change the file to try again."})
             if guard.stat().st_mtime >= file.stat().st_mtime:
                 continue
             report.pop()
-        before = {key: list(getattr(kite, key)) for key in LISTS}
         if guard and own:
             guard.write_text(name)
-        error = ""
-        try:
-            spec = importlib.util.spec_from_file_location(f"kite_addon_{name}", file)
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[spec.name] = module
-            spec.loader.exec_module(module)
-            kite.addon = name
-            module.setup(kite)
-        except BaseException as problem:  # sys.exit() in an add-on must not end Kite
-            if isinstance(problem, KeyboardInterrupt):
-                raise
-            error = f"{problem} ({where(problem)})" if str(problem) else where(problem)
-            for key, value in before.items():
-                getattr(kite, key)[:] = value
-        report.append({"name": name, "own": own, "error": error})
+        error = _set_up(kite, name, file)
         if guard and own:
             guard.unlink(missing_ok=True)
+        if error and own and name in ours and not _set_up(kite, name, ours[name]):
+            error += ". Until then Kite's own is used"
+        report.append({"name": name, "own": own, "error": error})
     return kite, report
+
+
+def _set_up(kite, name, file):
+    """Lets one file say what it adds. All of it counts, or nothing."""
+    before = {key: list(getattr(kite, key)) for key in LISTS}
+    try:
+        spec = importlib.util.spec_from_file_location(f"kite_addon_{name}", file)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        kite.addon = name
+        module.setup(kite)
+        return ""
+    except BaseException as problem:  # sys.exit() in an add-on must not end Kite
+        if isinstance(problem, KeyboardInterrupt):
+            raise
+        for key, value in before.items():
+            getattr(kite, key)[:] = value
+        return told(problem)
 
 
 # ----------------------------------------------------------------- choosing
 
 def settings_for(kite, model, engine=None, known=None):
     """The settings this model has with this engine. Of two with the same key,
-    the one that names the model's kind wins, and then the later one."""
+    the one that names the model's kind wins, and then the later one. One with
+    a mistake is left out, and the rest goes on."""
     found = {}
     for one in kite.settings:
-        if one.fits(model, engine) and (one.key not in found or one.named or not found[one.key].named):
+        try:
+            fits = one.fits(model, engine) and one.labels(model) and usable(one, model, known)
+        except Exception as problem:
+            kite.wrong[one.addon] = told(problem)
+            continue
+        if fits and (one.key not in found or one.named or not found[one.key].named):
             found[one.key] = one
-    return [one for one in found.values() if known is None or not one.args or usable(one, model, known)]
+    return list(found.values())
 
 
 def usable(setting, model, known):
-    """An older engine may not have an option yet; it would refuse to start."""
-    for value in setting.choices.values():
-        if any(name.startswith("--") and name not in known for name in (setting.args(value, model) or {})):
+    """An older engine may not have an option yet; it would refuse to start.
+    `known` are the ones it has, or None when nobody can tell."""
+    for value in setting.choices.values() if setting.args else ():
+        if any(name.startswith("--") and known is not None and name not in known for name in (setting.args(value, model) or {})):
             return False
     return True
 
@@ -224,9 +239,12 @@ def arguments(kite, model, settings, chosen):
             else:
                 flags[name] = value
 
-    for kinds, make in kite.flag_makers:
+    for kinds, make, addon in kite.flag_makers:
         if kinds is None or model.kind in kinds:
-            add(make(model, chosen))
+            try:
+                add(make(model, chosen))
+            except Exception as problem:
+                kite.wrong[addon] = told(problem)
     for one in settings:
         if one.args:
             add(one.args(one.choices[chosen[one.key]], model))
@@ -261,5 +279,12 @@ def template(body, **values):
     body["chat_template_kwargs"] = {**values, **(own if isinstance(own, dict) else {})}
 
 
-def copy(value):
-    return json.loads(json.dumps(value))
+def chat_size(kite, model, chosen, tokens):
+    """An add-on's own sum for the chat's memory, or None where there is none."""
+    for kinds, count, addon in reversed(kite.memories):
+        if kinds is None or model.kind in kinds:
+            try:
+                return int(count(model, chosen, tokens))
+            except Exception as problem:
+                kite.wrong[addon] = told(problem)
+    return None

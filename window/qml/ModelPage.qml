@@ -65,8 +65,10 @@ ColumnLayout {
                         case "ready": return "Ready." + (quiet === "0" ? "" : m.quiet_in >= 0 && m.quiet_in < Number(quiet) * 60 - 60 ? " Leaves the card in " + Say.lasting(m.quiet_in) + " if no app needs it." : " Leaves the card after " + kite.state.settings.quiet_choices[quiet] + " without a request.");
                         }
                         if (page.coming)
-                            return page.coming.error ? page.coming.error : "Getting its engine ready" + (page.coming.left ? ", about " + Say.lasting(Math.max(60, page.coming.left)) + " left." : ".");
-                        if (!m.engine?.ready)
+                            return page.coming.error ? page.coming.error : page.coming.engine?.step === "waiting" ? "Its engine waits for the internet." : "Getting its engine ready" + (page.coming.left ? ", about " + Say.lasting(Math.max(60, page.coming.left)) + " left." : ".");
+                        if (!m.engine?.title)
+                            return "It can't run now.";
+                        if (!m.engine.ready)
                             return m.engine?.made ? "Needs its engine first: " + m.engine.title + ", made on this PC in about 7 minutes." : "Needs llama.cpp first, 640 MB.";
                         return m.note || "Not on the card. It loads by itself when an app asks for it.";
                     }
@@ -80,8 +82,8 @@ ColumnLayout {
             Btn { visible: page.there; kind: "strong"; text: "Unload"; hint: "Frees the card (Shift+Esc)"; onClicked: win.ask({ "do": "unload", "model": page.model.id }) }
             Btn { visible: page.how === "loading"; text: "Stop"; onClicked: win.ask({ "do": "unload", "model": page.model.id }) }
             Btn { visible: page.how === "off" && !!page.model.engine?.ready; kind: "strong"; text: "Load"; hint: "Ctrl+Enter"; onClicked: win.load(page.model.id) }
-            Btn { visible: page.how === "off" && !page.model.engine?.ready && (!page.coming || page.coming.error !== ""); kind: "strong"; text: page.coming ? "Try again" : "Get it"; onClicked: win.ask({ "do": "engine", "model": page.model.id }) }
-            Btn { visible: !!page.coming; text: "Cancel"; onClicked: win.ask({ "do": "cancel", "getting": page.coming.id }) }
+            Btn { visible: page.how === "off" && !!page.model.engine?.title && !page.model.engine.ready && (!page.coming || page.coming.error !== ""); kind: "strong"; text: page.coming ? "Try again" : "Get it"; onClicked: win.ask({ "do": "engine", "model": page.model.id }) }
+            Btn { visible: !!page.coming && !page.coming.total; text: "Cancel"; onClicked: win.ask({ "do": "cancel", "getting": page.coming.id }) }
         }
     }
 
@@ -110,7 +112,7 @@ ColumnLayout {
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         color: Look.warn
-        text: "An add-on for this model has an error, so its settings are off: " + page.model.error
+        text: page.model.error ?? ""
     }
 
     Card {
@@ -162,8 +164,9 @@ ColumnLayout {
             model: usual.list
             SettingRow { required property string modelData; Layout.fillWidth: true; setting: page.setting(modelData); modelId: page.model.id ?? "" }
         }
-        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Look.line }
+        Rectangle { visible: !page.model.error; Layout.fillWidth: true; implicitHeight: 1; color: Look.line }
         Words {
+            visible: !page.model.error
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             font.pixelSize: 13
@@ -192,7 +195,7 @@ ColumnLayout {
                 wrapMode: Text.WrapAnywhere
                 font.pixelSize: 13
                 color: Look.faint
-                text: (page.model.file ?? "") + "\nRuns on " + (page.model.engine?.title ?? "") + " " + (page.model.engine?.version ?? "")
+                text: (page.model.file ?? "") + (page.model.engine?.title ? "\nRuns on " : "") + (page.model.engine?.title ?? "") + " " + (page.model.engine?.version ?? "")
             }
             Btn { kind: "danger"; text: "Remove from this PC, frees " + (page.model.text ?? ""); onClicked: win.ask({ "do": "remove", "model": page.model.id }) }
         }

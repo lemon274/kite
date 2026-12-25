@@ -11,7 +11,7 @@ from .common import Problem, words
 COMPANIONS = {"clip", "dflash", "eagle", "eagle3"}  # parts of another model, not models
 SIZE = re.compile(r"[-_.]((?:UD-)?(?:I?Q\d+(?:_[A-Z0-9]+)*|BF16|F16|F32|NVFP4|INT4(?:-Q4_K)?|MXFP\d))$", re.IGNORECASE)
 PART = re.compile(r"-(\d{5})-of-(\d{5})$")
-MAKERS = re.compile(r"^(?:nvidia|meta|google|mistralai|mistral|microsoft|unsloth|qwen)[-_ ](?=.*\d)", re.IGNORECASE)
+MAKERS = re.compile(r"^(?:meta-llama_|(?:nvidia|meta|google|mistralai|microsoft|unsloth)[-_ ]|(?:qwen|mistral)[-_ ](?=qwen|mistral))(?=.*\d)", re.IGNORECASE)
 PLAIN = {"instruct", "model", "chat", "base", "mini", "small", "large", "nano", "labs", "nvidia", "meta", "gguf", "thinking", "coder", "latest", "local", "test"}
 
 
@@ -52,10 +52,13 @@ class Library:
 
     def scan(self, suggestions=()):
         """Slow the first time a file is seen; run it on the side."""
-        found, pictures, self.troubles = [], [], []
+        found, pictures, troubles, seen = [], [], [], set()
         for folder in self.folders:
             folder = Path(folder).expanduser()
             for path in sorted(folder.rglob("*.gguf")) if folder.is_dir() else []:
+                if (real := path.resolve()) in seen:      # one folder may lie in another
+                    continue
+                seen.add(real)
                 part = PART.search(path.stem)
                 if part and part[1] != "00001":
                     continue
@@ -64,7 +67,8 @@ class Library:
                     mark = (str(path), tuple((file.stat().st_size, file.stat().st_mtime_ns) for file in files))
                     meta = self.known.get(mark) or gguf.read(path)
                 except (OSError, Problem, ValueError) as error:
-                    self.troubles.append((path.name, getattr(error, "text", "This file can't be read.")))
+                    missing = isinstance(error, FileNotFoundError) and part
+                    troubles.append((str(path), "A part of it is missing." if missing else getattr(error, "text", "This file can't be read.")))
                     continue
                 self.known[mark] = meta
                 kind = meta.get("general.architecture", "")
@@ -80,16 +84,21 @@ class Library:
                     model.name, model.title, model.maker, model.short = one.name, one.title, one.by, True
                     model.pictures = model.pictures or next((path for path in pictures if path.name in one.extra), None)
                     break
-        taken = {}
+        taken, given = {}, set()
         for model in found:
             taken.setdefault(model.name, []).append(model)
         for name, same in taken.items():
-            if len(same) > 1:
-                for i, model in enumerate(sorted(same, key=lambda m: -m.bytes)):
+            for i, model in enumerate(sorted(same, key=lambda m: -m.bytes)):
+                if len(same) > 1:
+                    # The same size from two makers gets the maker's name as well, and then a number.
                     long = f"{name}:{(model.size or str(i + 1)).lower()}"
+                    maker = f"{long}-{model.path.parent.parent.name.lower()}"
+                    long = next(one for one in (long, maker, *(f"{long}-{n}" for n in range(2, 1000))) if one not in given)
+                    given.add(long)
                     model.also.append(long)
                     if i:                       # the largest keeps the plain name
                         model.name = long
+        self.troubles = troubles
         self.models = sorted(found, key=lambda model: (model.title.lower(), -model.bytes))
         return self.models
 

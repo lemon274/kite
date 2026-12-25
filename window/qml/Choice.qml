@@ -17,7 +17,7 @@ Rectangle {
             sum += (rows.itemAt(i)?.wide ?? 0) + pad + 2;
         return sum;
     }
-    implicitWidth: fill ? room : Math.min(room, row.implicitWidth + 6)
+    implicitWidth: fill ? 0 : Math.min(room, row.implicitWidth + 6)   // filling, the layout decides; its own width would keep it from shrinking
     implicitHeight: 38
     radius: Look.tight
     color: Look.side
@@ -38,7 +38,7 @@ Rectangle {
                 required property int index
                 readonly property real wide: words.implicitWidth
                 readonly property bool taken: modelData.value === choice.value
-                implicitWidth: choice.fill ? (choice.width - 6 - 2 * (rows.count - 1)) / rows.count : words.implicitWidth + choice.pad
+                implicitWidth: words.implicitWidth + (choice.fill ? (choice.width - choice.natural(0)) / Math.max(1, rows.count) : choice.pad)
                 implicitHeight: 32
                 focusPolicy: Qt.StrongFocus
                 text: modelData.label
@@ -51,6 +51,7 @@ Rectangle {
                 contentItem: Words {
                     id: words
                     text: option.text
+                    elide: Text.ElideRight
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                     weight: option.taken ? 580 : 450

@@ -16,8 +16,9 @@ Rectangle {
         x: 20
         y: 18
         width: parent.width - 40
+        height: parent.height - 38
         spacing: 12
         Words { visible: text !== ""; text: card.title; font.pixelSize: 13; color: Look.soft }
-        ColumnLayout { id: body; Layout.fillWidth: true; spacing: 8 }
+        ColumnLayout { id: body; Layout.fillWidth: true; Layout.fillHeight: true; spacing: 8 }
     }
 }

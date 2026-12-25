@@ -21,6 +21,13 @@ SPARE = 10 << 30   # of the disk that stays free
 AGENT = {"User-Agent": "kite"}
 
 
+class Offline(Problem):
+    """No connection; it may well be there in a moment."""
+
+    def __init__(self):
+        super().__init__("There is no connection to the internet, or it is very slow.")
+
+
 def get_json(url, seconds=30):
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=seconds) as answer:
@@ -31,7 +38,7 @@ def get_json(url, seconds=30):
             raise Problem("It isn't there, or it isn't public.", 404) from None
         raise Problem(f"{place} answered with an error ({error.code}). Try again later.") from None
     except (OSError, ValueError, http.client.HTTPException):
-        raise Problem("There is no connection to the internet, or it is very slow.") from None
+        raise Offline() from None
 
 
 # ------------------------------------------------------------ what is there
@@ -56,8 +63,6 @@ def bits(label):
 def files(repo):
     """What a repository offers: its models by size, and the parts for pictures."""
     info = get_json(f"{HUB}/api/models/{urllib.parse.quote(repo)}?blobs=true")
-    if info.get("gated"):
-        raise Problem("Its maker wants you to accept their terms on Hugging Face first, and Kite can't sign in there. Look for the same model from someone else.")
     models, pictures = {}, []
     for one in info.get("siblings", []):
         path = one.get("rfilename", "")
@@ -79,7 +84,7 @@ def files(repo):
     sizes.sort(key=lambda size: -size["bytes"])
     facts = info.get("gguf") or {}
     return {"repo": info.get("id", repo), "commit": info.get("sha", ""), "kind": facts.get("architecture", ""), "longest": facts.get("context_length", 0),
-            "sizes": sizes, "pictures": sorted(pictures, key=lambda file: file["size"]), "downloads": info.get("downloads", 0)}
+            "sizes": sizes, "pictures": sorted(pictures, key=lambda file: file["size"]), "gated": bool(info.get("gated"))}
 
 
 def quantised(repo):
@@ -127,9 +132,9 @@ def fetch(url, path, size, sha256, stop, tell):
     """One file, whole and checked, or not at all. Runs in a thread of its own.
     `tell(what, done)` hears "getting", "waiting" or "checking"; `stop` is an Event."""
     part = path.with_name(path.name + ".part")
-    path.parent.mkdir(parents=True, exist_ok=True)
     tries = again = 0
     while True:
+        path.parent.mkdir(parents=True, exist_ok=True)   # each time: removing another model may tidy it away
         have = part.stat().st_size if part.exists() else 0
         if size and have > size:
             part.unlink()

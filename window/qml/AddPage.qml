@@ -7,6 +7,7 @@ ColumnLayout {
     property bool wide: false
     property var found: null    // what a link or name led to
     property int size: 0
+    property bool all: false    // every size, not only the ones worth reading about
     property string busy: ""
     property string problem: ""
     spacing: 20
@@ -24,6 +25,7 @@ ColumnLayout {
             if (then)
                 return then(value);
             found = value;
+            all = false;
             size = value.best ?? 0;
         });
     }
@@ -35,13 +37,16 @@ ColumnLayout {
             if (!error) {
                 found = null;
                 field.text = "";
-                win.follow(value.id, value.name);
+                win.follow(value.id, value.file);
             }
         });
     }
+    // Its answer will never come when the service was restarted.
+    Connections { target: kite; function onStateChanged(): void { if (!kite.ready) page.busy = ""; } }
     function start(): void { field.forceActiveFocus(); }
 
     Title { Layout.fillWidth: true; text: "What do you want to run?" }
+    Words { visible: page.problem !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; color: Look.warn; text: page.problem }
 
     GridLayout {
         Layout.fillWidth: true
@@ -56,7 +61,8 @@ ColumnLayout {
                 id: tile
                 required property string modelData
                 readonly property var one: (kite.state.suggestions ?? []).find(one => one.name === modelData) ?? ({ "sizes": [] })
-                readonly property var first: one.sizes[0] ?? ({})
+                readonly property var first: one.sizes[one.best ?? 0] ?? ({})
+                readonly property var coming: win.coming.find(other => other.name === one.name) ?? null
                 Layout.fillHeight: true
                 spacing: 6
                 Words { text: tile.one.title ?? ""; font.pixelSize: 20; weight: 600; optical: 20 }
@@ -67,14 +73,15 @@ ColumnLayout {
                     wrapMode: Text.Wrap
                     font.pixelSize: 13
                     lineHeight: 1.15
-                    color: tile.first.over > 0 && !tile.one.have ? Look.warn : Look.faint
-                    text: tile.one.have ? "On this PC." : (tile.first.text ?? "") + ". " + (tile.first.over > 0 ? Say.size(tile.first.over) + " more than is free on the card now. That part runs from normal memory, so it writes slower." : "Fits on your card.")
+                    color: tile.first.over > 0 && !tile.one.have && !tile.coming ? Look.warn : Look.faint
+                    text: tile.one.have ? "On this PC." : tile.coming ? "On its way." : tile.first.title + ", " + tile.first.text + ". " + tile.first.note + ". " + (tile.first.over > 0 ? Say.size(tile.first.over) + " more than is free on the card now. That part runs from normal memory, so it writes slower." : "Fits on your card.")
                 }
                 Item { Layout.fillHeight: true }
                 Row {
                     Layout.topMargin: 8
                     spacing: 8
-                    Btn { visible: !tile.one.have; kind: "strong"; text: "Get it"; enabled: !page.busy; onClicked: page.look(tile.one.name, value => page.get(value.repo, value.best)) }
+                    Btn { visible: !tile.one.have && !!tile.coming; text: "Show it"; onClicked: win.show_("getting:" + tile.coming.id) }
+                    Btn { visible: !tile.one.have && !tile.coming; kind: "strong"; text: "Get it"; enabled: !page.busy; onClicked: page.look(tile.one.name, value => page.get(value.repo, value.best)) }
                     Btn { text: tile.one.have ? "Get another size" : "Other sizes"; enabled: !page.busy; onClicked: page.look(tile.one.name, null) }
                 }
             }
@@ -90,7 +97,6 @@ ColumnLayout {
             Field { id: field; Layout.fillWidth: true; placeholderText: "Paste a Hugging Face link, or type a name"; onAccepted: page.look(text, null) }
             Btn { implicitHeight: 42; text: page.busy ? "Looking" : "Look"; enabled: !page.busy && field.text.trim() !== ""; onClicked: page.look(field.text, null) }
         }
-        Words { visible: page.problem !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; color: Look.warn; text: page.problem }
         Repeater {
             model: page.found?.list ?? []
             Btn {
@@ -107,10 +113,12 @@ ColumnLayout {
         visible: !!page.found?.sizes
         title: visible ? page.found.title + ", by " + page.found.by : ""
         spacing: 4
+        Words { visible: !!page.found?.missing; Layout.fillWidth: true; Layout.bottomMargin: 6; wrapMode: Text.Wrap; color: Look.warn; text: "There is no " + (page.found?.missing ?? "") + " of it. These are there:" }
         Repeater {
             model: page.found?.sizes ?? []
             Rectangle {
                 id: line
+                visible: modelData.main || page.all || index === page.size
                 required property var modelData
                 required property int index
                 readonly property bool taken: index === page.size
@@ -148,6 +156,13 @@ ColumnLayout {
                 HoverHandler { id: over; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: page.size = line.index }
             }
+        }
+        Link {
+            visible: !page.all && (page.found?.sizes ?? []).some(one => !one.main)
+            Layout.topMargin: 4
+            Layout.leftMargin: 14
+            text: "Show all " + (page.found?.sizes ?? []).length + " sizes"
+            onClicked: page.all = true
         }
         Words { visible: !!page.found?.engine; Layout.fillWidth: true; Layout.topMargin: 8; wrapMode: Text.Wrap; font.pixelSize: 13; color: Look.soft; text: page.found?.engine ?? "" }
         Row {

@@ -34,6 +34,7 @@ Rectangle {
                 Btn {
                     required property var modelData
                     required property int index
+                    width: Math.min(implicitWidth, column.width)
                     kind: index === 0 ? "strong" : "plain"
                     text: modelData.label
                     onClicked: win.act(modelData)

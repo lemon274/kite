@@ -13,11 +13,12 @@ from .common import Paths, gb
 
 HELP = """kite                     open the window
 kite list                the models here, and what apps call them
-kite load NAME           put a model on the card (dory-2.0, dory-2.0@4)
+kite load NAME           put a model on the card (dory-2.0, dory-2.0@4);
+                         --anyway when there isn't enough room for all of it
 kite unload              take it off again
 kite speed NAME          measure how fast it writes
 kite add WHAT            get a model: dory-2.0, glimmer-1.5 or a Hugging Face link
-kite remove NAME         delete a model's file
+kite remove NAME         delete a model's file, or cancel getting it
 kite set NAME KEY VALUE  change a setting, as in: kite set dory-2.0 loops 4
 kite status              what is going on (--json for everything)
 kite reload              read the add-ons again
@@ -66,20 +67,25 @@ def name_and_choices(line, text):
     return model["id"], chosen
 
 
-def show_getting(line, id_):
+def show_getting(line, id_, file):
     """Follows a download to its end. Ctrl+C leaves it running in the service."""
     try:
         while True:
             state = line.ask(do="state")
             one = next((one for one in state["getting"] if one["id"] == id_), None)
             if not one:
-                print("\r\033[KReady.")
-                return
+                model = next((model for model in state["models"] if model["file"] == file), None)
+                if model:
+                    return print(f"\r\033[KReady. Apps call it {model['name']}.")
+                trouble = next((one["text"] for one in state["troubles"] if one["model"] == file), "It was cancelled.")
+                raise SystemExit("\r\033[K" + trouble)
             if one["error"]:
                 raise SystemExit("\r\033[K" + one["error"])
             parts = [f"{gb(one['done'])} of {gb(one['total'])}"] if one["total"] and one["done"] < one["total"] else []
             if one["engine"] and one["engine"]["step"] == "building":
                 parts.append(f"building its engine {one['engine']['done']} %")
+            elif one["engine"] and one["engine"]["step"] == "waiting":
+                parts.append("waiting for the internet")
             elif one["engine"] and one["engine"]["step"] == "engine":
                 parts.append(f"llama.cpp {gb(one['engine']['done'])} of {gb(one['engine']['total'])}")
             if one["left"]:
@@ -87,7 +93,7 @@ def show_getting(line, id_):
             print("\r\033[K" + ", ".join(parts or ["checking"]), end="", flush=True)
             time.sleep(1)
     except KeyboardInterrupt:
-        print("\nIt goes on without this terminal.")
+        print("\nIt goes on without this terminal. To cancel it: kite remove NAME")
 
 
 def window(arguments):
@@ -131,7 +137,9 @@ def main(arguments):
                 print(f"\n{trouble['title']}\n{trouble['text']}")
             for one in state["addons"]:
                 if one["error"]:
-                    print(f"\nThe add-on {one['name']} is off: {one['error']}")
+                    print(f"\nThe add-on {one['name']} has a mistake: {one['error']}")
+            for one in state["settings"]["unreadable"]:
+                print(f"\nKite can't use {one['file']}: {one['why']}")
             for gap in state["privacy"]["gaps"]:
                 print(f"\nPrivacy: {gap}")
     elif what == "load":
@@ -152,17 +160,24 @@ def main(arguments):
             print("Which one? Use its name with kite add:\n" + "\n".join(f"  {one['repo']}" for one in found["list"]))
             return
         wanted = next((word.partition("=")[2] for word in rest if word.startswith("--size=")), "")
-        index = next((i for i, size in enumerate(found["sizes"]) if wanted and wanted.lower() in (str(i + 1), size["title"].lower())), found["best"])
+        index = next((i for i, size in enumerate(found["sizes"]) if wanted.lower() in (str(i + 1), size["title"].lower())), None) if wanted else found["best"]
+        missing = wanted if index is None else "" if wanted else found["missing"]
         for i, size in enumerate(found["sizes"]):
-            print(f"{'▸' if i == index else ' '} {i + 1}. {size['title']}, {size['text']}. {size['note']}")
+            if size["main"] or i == index or missing or "--all" in rest:
+                print(f"{'▸' if i == index and not missing else ' '} {i + 1}. {size['title']}, {size['text']}. {size['note']}")
+        if missing:
+            raise SystemExit(f"There is no {missing} of this model. Choose one of these with --size=NUMBER.")
         if found["engine"]:
             print(found["engine"])
         if len(found["sizes"]) > 1:
-            print("Another size: add --size=NUMBER")
+            print(f"Another size: add --size=NUMBER{'' if '--all' in rest else ', or --all to see them all'}")
         one = line.ask(do="get", repo=found["repo"], size=index)
-        show_getting(line, one["id"])
-        print(f"Apps call it {one['name']}.")
+        show_getting(line, one["id"], one["file"])
     elif what == "remove":
+        coming = next((one for one in line.ask(do="state")["getting"] if rest[0].lower() in (one["name"], one["title"].lower())), None)
+        if coming:
+            line.ask(do="cancel", getting=coming["id"])
+            return print(f"{coming['title']} isn't coming any more.")
         done = line.ask(do="remove", model=name_and_choices(line, rest[0])[0])
         print(f"{done['title']} is removed. In ten seconds {done['freed']} is free. To keep it after all, open Kite and press Undo.")
     elif what == "set":

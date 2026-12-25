@@ -38,7 +38,7 @@ class Control:
                 if wish.get("do") == "watch":
                     self.manager.watchers.add(show)
                     looking = looking or asyncio.create_task(self.look_at_card())
-                    asyncio.create_task(self.manager.scan())
+                    self.manager.spawn(self.manager.scan())
                     show(json.dumps({"state": self.manager.state()}, ensure_ascii=False))
                     continue
                 job = asyncio.create_task(self.answer(wish, writer))
@@ -67,6 +67,7 @@ class Control:
             reply["value"] = await self.do(wish)
         except Problem as problem:
             reply["error"] = problem.text
+            reply["value"] = {"shown": getattr(problem, "shown", False)}
             if problem.detail:
                 reply["detail"] = problem.detail
         except Exception as error:
@@ -103,7 +104,7 @@ class Control:
             return await manager.look(str(wish.get("text", ""))[:400])
         if what == "get":
             one = await manager.get(str(wish.get("repo", "")), wish.get("size"))
-            return {"id": one.id, "name": one.name, "title": one.title}
+            return {"id": one.id, "name": one.name, "title": one.title, "file": one.file}
         if what == "engine":
             await manager.get_engine(model)
             return None
@@ -127,8 +128,8 @@ class Control:
             return None
         if what == "dismiss":
             manager.troubles.pop(wish.get("trouble"), None)
-            if wish.get("trouble") == "notes":
-                manager.asked_for, manager.refused = None, []
+            if wish.get("note"):
+                manager.hide_note(str(wish["note"]))
             return None
         if what == "newer":
             return await manager.look_for_newer()

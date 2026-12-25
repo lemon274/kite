@@ -1,0 +1,254 @@
+// The real window with a made-up service: drawn offscreen, driven with keys and clicks.
+#include <QJSEngine>
+#include <QJSValue>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QTest>
+
+class Kite : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantMap state MEMBER state NOTIFY stateChanged)
+    Q_PROPERTY(bool ready READ ready NOTIFY stateChanged)
+    Q_PROPERTY(QString accent MEMBER accent NOTIFY stateChanged)
+    Q_PROPERTY(double zoom MEMBER zoom NOTIFY zoomChanged)
+
+public:
+    QVariantMap state, value;
+    QString accent, error;
+    double zoom = 1;
+    QList<QVariantMap> asked;
+    bool ready() const { return !state.isEmpty(); }
+    void show(const QVariantMap &next) {
+        state = next;
+        emit stateChanged();
+        QTest::qWait(30);
+    }
+    Q_INVOKABLE void ask(const QVariantMap &wish, const QJSValue &then = {}) {
+        asked << wish;
+        if (then.isCallable())
+            then.call({qjsEngine(this)->toScriptValue(value), error, QString()});
+    }
+    Q_INVOKABLE void copy(const QString &) {}
+    Q_INVOKABLE void openOutside(const QString &) {}
+    Q_INVOKABLE void larger(int) {}
+
+signals:
+    void stateChanged();
+    void zoomChanged();
+};
+
+class Window : public QObject {
+    Q_OBJECT
+    QVariantMap states;
+    QStringList warnings;
+    Kite *kite = nullptr;
+    QQmlApplicationEngine *engine = nullptr;
+    QQuickWindow *window = nullptr;
+
+    QVariantMap state(const QString &name) const { return states[name].toMap(); }
+    QString shown() const { return window->property("shown").toString(); }
+
+    void open(const QString &name, int width, int height) {
+        kite = new Kite;
+        kite->state = state(name);
+        engine = new QQmlApplicationEngine;
+        connect(engine, &QQmlEngine::warnings, this, [this](const QList<QQmlError> &found) { for (const auto &one : found) warnings << one.toString(); });
+        engine->rootContext()->setContextProperty("kite", kite);
+        engine->load(QUrl::fromLocalFile(QStringLiteral(SOURCE) + "/qml/Main.qml"));
+        window = qobject_cast<QQuickWindow *>(engine->rootObjects().value(0));
+        QVERIFY(window);
+        resize(width, height);
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+    }
+    void resize(int width, int height) {
+        window->resize(width, height);
+        QTest::qWait(60);
+    }
+
+    static void each(QQuickItem *item, const std::function<void(QQuickItem *)> &look) {
+        if (!item->isVisible())
+            return;
+        look(item);
+        for (QQuickItem *child : item->childItems())
+            each(child, look);
+    }
+    QQuickItem *find(const QString &text) {
+        QQuickItem *found = nullptr;
+        each(window->contentItem(), [&](QQuickItem *item) {
+            if (!found && item->property("text").toString() == text && item->inherits("QQuickAbstractButton"))
+                found = item;
+        });
+        return found;
+    }
+    void click(const QString &text) {
+        QQuickItem *button = find(text);
+        QVERIFY2(button, qPrintable(text));
+        QTest::mouseClick(window, Qt::LeftButton, {}, button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
+        QTest::qWait(30);
+    }
+    // Everything that says something lies inside the window, from left to right.
+    QStringList outside() {
+        QStringList found;
+        each(window->contentItem(), [&](QQuickItem *item) {
+            const QString text = item->property("text").toString();
+            if (text.isEmpty() || item->width() <= 0)
+                return;
+            const QRectF at = item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+            if (at.left() < -0.5 || at.right() > window->width() + 0.5)
+                found << QString("%1 (%2 to %3 of %4)").arg(text.left(40)).arg(at.left()).arg(at.right()).arg(window->width());
+        });
+        return found;
+    }
+
+private slots:
+    void initTestCase() {
+        QFile file(QStringLiteral(SOURCE) + "/../tests/window.json");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        states = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
+        QVERIFY(states.size() > 4);
+    }
+    void cleanup() {
+        delete engine;
+        delete kite;
+        engine = nullptr;
+        kite = nullptr;
+        QCOMPARE(warnings, QStringList());
+    }
+
+    void nothingRunsOutOfTheWindow_data() {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QString>("page");
+        for (const QString &name : states.keys())
+            for (const char *page : {"", "add", "settings"})
+                QTest::newRow(qPrintable(name + " " + page)) << name << page;
+    }
+    void nothingRunsOutOfTheWindow() {
+        QFETCH(QString, name);
+        QFETCH(QString, page);
+        open(name, 1080, 820);
+        if (!page.isEmpty())
+            window->setProperty("open", page);
+        if (find("More"))
+            click("More");
+        for (int width : {1080, 760, 420, 640, 1500, 1920, 515}) {   // wide to narrow is the way it broke
+            resize(width, 700);
+            QCOMPARE(outside(), QStringList());
+        }
+    }
+
+    void theListScrolls() {
+        open("many", 1080, 600);
+        QQuickItem *settings = find("Settings"), *add = find("Add a model");
+        QVERIFY(settings && add);
+        QQuickItem *flick = add;
+        while (flick && !flick->property("contentY").isValid())
+            flick = flick->parentItem();
+        QVERIFY(flick);
+        QVERIFY(flick->property("contentHeight").toDouble() > flick->height());
+        QVERIFY(flick->mapToScene(QPointF(0, flick->height())).y() < settings->mapToScene(QPointF(0, 0)).y());
+    }
+
+    void aModelStaysInViewWhenItLeavesTheCard() {
+        open("second", 1080, 820);
+        const QString id = shown();
+        QCOMPARE(id, "g");
+        QTest::qWait(30);
+        kite->show(state("off"));
+        QCOMPARE(shown(), id);
+        kite->show(state("ready"));       // now the other one is in use
+        QCOMPARE(shown(), id);
+    }
+
+    void aDownloadIsFollowedToItsModel() {
+        open("ready", 1080, 820);
+        kite->value = {{"id", "x"}, {"file", "/m/new.gguf"}};
+        QMetaObject::invokeMethod(window, "follow", Q_ARG(QString, "x"), Q_ARG(QString, "/m/new.gguf"));
+        QTest::qWait(30);
+        QVariantMap next = state("ready");
+        next["getting"] = QVariantList{QVariantMap{{"id", "x"}, {"name", "dory-2.0"}, {"title", "Dory 2.0"}, {"file", "/m/new.gguf"}, {"done", 5}, {"total", 10}, {"what", "getting"}, {"error", ""}}};
+        kite->show(next);
+        QCOMPARE(shown(), "getting:x");
+        QVERIFY(!find("Copy model name"));
+        next = state("ready");
+        QVariantList models = next["models"].toList();
+        QVariantMap second = models[0].toMap();         // the same name as before, another file
+        second["id"] = "new";
+        second["file"] = "/m/new.gguf";
+        models << second;
+        next["models"] = models;
+        kite->show(next);
+        QCOMPARE(shown(), "new");
+    }
+
+    void theKeyboardTakesThePageAlong() {
+        open("ready", 1080, 500);
+        for (int i = 0; i < 24; ++i) {
+            QTest::keyClick(window, Qt::Key_Tab);
+            QTest::qWait(5);
+            QQuickItem *here = window->activeFocusItem();
+            QVERIFY(here);
+            const QRectF at = here->mapRectToScene(QRectF(0, 0, here->width(), here->height()));
+            QVERIFY2(at.top() >= -0.5 && at.bottom() <= window->height() + 0.5, qPrintable(QString("%1: %2 to %3").arg(i).arg(at.top()).arg(at.bottom())));
+        }
+        QQuickItem *flick = nullptr;
+        each(window->contentItem(), [&](QQuickItem *item) { if (item->property("contentY").isValid() && item->width() > 500) flick = item; });
+        QVERIFY(flick);
+        const double most = flick->property("contentHeight").toDouble() - flick->height();
+        QTest::keyClick(window, Qt::Key_Home);
+        QCOMPARE(flick->property("contentY").toDouble(), 0.0);
+        QTest::keyClick(window, Qt::Key_PageDown);
+        QVERIFY(flick->property("contentY").toDouble() > 100);
+        QTest::keyClick(window, Qt::Key_End);
+        QCOMPARE(flick->property("contentY").toDouble(), most);
+    }
+
+    void aProblemIsSaidOnce() {
+        open("taken", 1080, 820);                       // there is a card with a trouble already
+        kite->error = "Something else is wrong.";
+        kite->value = {{"shown", false}};
+        click("Load");
+        QCOMPARE(window->property("said").toString(), kite->error);
+        window->setProperty("said", "");
+        kite->value = {{"shown", true}};
+        click("Load");
+        QCOMPARE(window->property("said").toString(), "");
+    }
+
+    void aWrongFolderStaysInItsField() {
+        open("ready", 1080, 1600);
+        window->setProperty("open", "settings");
+        QTest::qWait(30);
+        QQuickItem *field = nullptr;
+        each(window->contentItem(), [&](QQuickItem *item) { if (item->property("placeholderText").isValid()) field = item; });
+        QVERIFY(field);
+        field->setProperty("text", "/nope");
+        kite->error = "There is no such folder.";
+        click("Add");
+        QCOMPARE(field->property("text").toString(), "/nope");
+        QCOMPARE(window->property("said").toString(), kite->error);
+        kite->error = "";
+        click("Add");
+        QCOMPARE(field->property("text").toString(), "");
+    }
+
+    void theMenuOfANarrowWindow() {
+        open("ready", 420, 700);
+        click("Dory 2.0");
+        QObject *menu = nullptr;
+        for (QObject *one : window->findChildren<QObject *>())
+            if (one->inherits("QQuickPopup") && one->property("modal").toBool())
+                menu = one;
+        QVERIFY(menu && menu->property("opened").toBool());
+        QMetaObject::invokeMethod(window, "show_", Q_ARG(QString, shown()));    // the one that is open already
+        QTest::qWait(30);
+        QVERIFY(!menu->property("opened").toBool());
+    }
+};
+
+QTEST_MAIN(Window)
+#include "test.moc"

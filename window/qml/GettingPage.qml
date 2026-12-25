@@ -73,10 +73,10 @@ ColumnLayout {
         }
         Step {
             visible: !!page.engine
-            title: page.engine?.step === "engine" ? "llama.cpp, which runs it" : page.engine?.step === "here" ? "Its engine" : "Building its engine"
+            title: page.engine?.step === "waiting" ? "Its engine" : page.engine?.step === "engine" ? "llama.cpp, which runs it" : page.engine?.step === "here" ? "Its engine" : "Building its engine"
             done: page.engine?.step === "here"
             part: (page.engine?.done ?? 0) / Math.max(1, page.engine?.total ?? 1)
-            note: page.engine?.step === "engine" ? Say.size(page.engine.done) + " of " + Say.size(page.engine.total) : (page.engine?.done ?? 0) + " %"
+            note: page.engine?.step === "waiting" ? "The connection is gone. It goes on by itself." : page.engine?.step === "engine" ? Say.size(page.engine.done) + " of " + Say.size(page.engine.total) : (page.engine?.done ?? 0) + " %"
         }
         Words {
             visible: !!page.engine && page.engine.step === "building"
@@ -87,5 +87,6 @@ ColumnLayout {
             text: "This model needs its maker's own version of llama.cpp, which Kite makes on this PC. That happens once."
         }
     }
-    Connect { visible: !page.wide; name: page.one.name ?? "" }
+    // A second size gets a name of its own, which is only known when it is here.
+    Connect { visible: !page.wide && !win.models.some(one => one.name === page.one.name); name: page.one.name ?? "" }
 }

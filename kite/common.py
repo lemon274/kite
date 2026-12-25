@@ -81,5 +81,10 @@ def where(error):
     return f"{type(error).__name__} at {place}"
 
 
+def told(error):
+    """An error with its own words, for places where no chat ever is."""
+    return f"{error} ({where(error)})" if str(error) else where(error)
+
+
 def words(text):
     return [word for word in re.split(r"[^a-z0-9]+", text.lower()) if word]

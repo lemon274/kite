@@ -15,15 +15,16 @@ from pathlib import Path
 from . import PORT, VERSION, addons, engines, getting, hub, memory, sandbox
 from .addons import Git, Release
 from .card import Card, program
-from .common import Paths, Problem, gb, read_json, where, write_json
+from .common import Paths, Problem, gb, read_json, told, where, write_json
 from .models import Library, plain
 
 BIG = 1 << 30       # another program with this much of the card "has" it
 QUIET = {"5": "5 minutes", "15": "15 minutes", "60": "1 hour", "0": "Never"}
 
 
-class CardTaken(Problem):
-    pass
+class Shown(Problem):
+    """One the window already shows in a card of its own."""
+    shown = True
 
 
 class Manager:
@@ -32,12 +33,15 @@ class Manager:
         self.paths.make()
         self.port = port or int(os.environ.get("KITE_PORT", PORT))
         saved = read_json(self.paths.settings, {})
-        self.settings = {"quiet": "15", "folders": [], "free_card": False, "origins": [], "models": {}, "engines": {}, "last": ""}
+        self.settings = {"quiet": "15", "folders": [], "free_card": False, "origins": [], "models": {}, "engines": {}, "before": {}, "last": ""}
         self.settings.update({key: value for key, value in saved.items() if key in self.settings and isinstance(value, type(self.settings[key]))})
         self.facts = {"speeds": {}, "loads": {}, **read_json(self.paths.data / "facts.json", {})}
         self.kite, self.report = addons.load(self.paths, self.paths.run / "loading-addon")
         self.library, self.card = Library(self._folders()), card or Card()
         self.running, self.count, self.turn = {}, 0, asyncio.Lock()
+        self.asking = {}           # question of the door -> whether its app has left
+        self.stopped = {}          # model -> when the user last sent it off the card
+        self.jobs = set()
         self.desk = getting.Desk(self)
         self.troubles, self.crashes, self.notes = {}, {}, {}
         self.speeds, self.live, self.refused, self.asked_for = {}, {}, [], None
@@ -58,8 +62,14 @@ class Manager:
         self.sandbox_trouble = await asyncio.to_thread(sandbox.works)
         await self.scan()
         await self.card.look()
-        asyncio.create_task(self._keep_port())
+        self.spawn(self._keep_port())
         self.desk.resume_all()
+
+    def spawn(self, work):
+        """Something to do on the side. Python forgets a task that nobody holds on to."""
+        job = self.loop.create_task(work)
+        self.jobs.add(job)
+        job.add_done_callback(self.jobs.discard)
 
     async def stop(self):
         self.ending = True
@@ -90,8 +100,8 @@ class Manager:
     async def _keep_port(self):
         while not self.ending:
             if self.listening is None:
+                listening = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 try:
-                    listening = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                     listening.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     listening.bind(("127.0.0.1", self.port))
                     listening.listen(256)
@@ -111,8 +121,9 @@ class Manager:
             began = time.monotonic()
             try:
                 await self._open_door()
-            except OSError as error:
+            except Exception as error:
                 self.inner.append(where(error))
+                self.close_door()
             self.door = self.door_writer = None
             self._door_gone()
             self.changed()
@@ -147,6 +158,7 @@ class Manager:
 
     def _door_gone(self):
         self.door_state = self.door_state if self.door_state not in ("", "open") else ""
+        self.asking = {}           # a new door counts from one again
         for one in self.running.values():
             one.busy = 0
             self._rest(one)
@@ -161,7 +173,10 @@ class Manager:
     def tell_door(self):
         rows = []
         for model in self.models():
-            settings = self.settings_of(model)
+            try:
+                settings = self.settings_of(model)
+            except Problem:                # nothing here runs it
+                settings = []
             options = {one.key: one.labels(model) for one in settings if one.args or one.request}
             names = [f"{model.name}@{plain(label)}" for one in settings if one.names for label in one.labels(model)]
             rows.append({"id": model.id, "name": model.name, "also": model.also, "options": options, "names": names})
@@ -169,7 +184,11 @@ class Manager:
 
     def _heard(self, message):
         if "ask" in message:
-            asyncio.create_task(self._answer(message))
+            self.asking[message["ask"]] = asking = {"left": False}
+            self.spawn(self._answer(message, asking, self.door_writer))
+        elif "left" in message:
+            if asking := self.asking.get(message["left"]):
+                asking["left"] = True
         elif "done" in message:
             if one := self.running.get(message["done"]):
                 one.busy = max(0, one.busy - 1)
@@ -205,15 +224,24 @@ class Manager:
             self.inner.append(message["trouble"])
         self.changed()
 
-    async def _answer(self, message):
+    async def _answer(self, message, asking, door):
+        """`door` is the one that asked. A later one has other questions with the same numbers."""
+        def waits():
+            return not asking["left"] and self.door_writer is door
+
         try:
-            grant = await self.want(message.get("want"), message.get("chosen") or {}, message.get("called", ""))
+            grant = await self.want(message.get("want"), message.get("chosen") or {}, message.get("called", ""), waits)
         except Problem as problem:
             grant = {"refuse": problem.text, "status": problem.status}
         except Exception as error:
             self.inner.append(where(error))
             grant = {"refuse": "Something went wrong in Kite.", "status": 500}
-        self.to_door(answer=message["ask"], **grant)
+        if self.door_writer is door:
+            self.asking.pop(message["ask"], None)
+            self.to_door(answer=message["ask"], **grant)
+        elif one := self.running.get(grant.get("engine")):
+            one.busy = max(0, one.busy - 1)
+            self._rest(one)
 
     def _speed(self, one, numbers):
         self.live.pop(one.number, None)
@@ -239,25 +267,36 @@ class Manager:
             raise Problem(f"The add-on for the engine “{key}” is missing.")
         return engine
 
-    def engine_for(self, model):
-        """One made for this kind of model comes before the one for all."""
-        special = [one for one in self.kite.engines if one.kinds and model.kind in one.kinds]
+    def engine_for(self, kind):
+        """One made for this kind of model comes before the one for all, and a later one before Kite's own."""
+        special = [one for one in self.kite.engines if one.kinds and kind in one.kinds]
         usual = [one for one in self.kite.engines if one.kinds is None]
         if not (special or usual):
-            raise Problem("The add-on with the engine for this model is missing.")
+            raise Problem("There is no engine for this model: its add-on is missing or has a mistake.")
         return (special or usual)[-1]
 
     def engine_version(self, key):
+        """The one the user got last, or the add-on's own. While that isn't here
+        yet, an older one that is will do."""
         engine, chosen = self.engine_by_key(key), str(self.settings["engines"].get(key, ""))
-        if isinstance(engine.source, Release) and number(chosen) > number(engine.source.tag):
-            return chosen
-        return engines.version_of(engine.source)
+        if not isinstance(engine.source, Release):
+            return engines.version_of(engine.source)
+        wanted = chosen if number(chosen) > number(engine.source.tag) else engine.source.tag
+        if not engines.installed(self.paths, engine, wanted):
+            older = [version for version in self._versions(key) if 0 < number(version) < number(wanted)]
+            return max(older, key=number, default=wanted)
+        return wanted
+
+    def _versions(self, key):
+        """Those of this engine that are here. Another's key may begin the same way."""
+        found = [(read_json(file, {}).get("version", ""), file.parent) for file in self.paths.engines.glob(f"{key}-*/kite.json")]
+        return {version: folder for version, folder in found if folder.name == f"{key}-{version}"}
 
     def build_of(self, engine):
         return engines.installed(self.paths, engine, "" if isinstance(engine.source, Git) else self.engine_version(engine.key))
 
     def settings_of(self, model):
-        engine = self.engine_for(model)
+        engine = self.engine_for(model.kind)
         build = self.build_of(engine)
         return addons.settings_for(self.kite, model, engine, build.known if build and build.known else None)
 
@@ -271,12 +310,13 @@ class Manager:
         labels = addons.chosen_for(model, settings, self.saved(model), chosen)
         flags = addons.arguments(self.kite, model, settings, labels)
         tokens = flags.get("--ctx-size", 32768)
-        count = next((make for kinds, make in reversed(self.kite.memories) if kinds is None or model.kind in kinds), None)
-        chat = count(model, labels, tokens) if count else memory.chat(model.meta, tokens, flags.get("--ubatch-size", 512))
+        chat = addons.chat_size(self.kite, model, labels, tokens)
+        if chat is None:
+            chat = memory.chat(model.meta, tokens, flags.get("--ubatch-size", 512))
         weights = memory.weights(model.meta, model.bytes)
         if model.pictures and flags.get("--mmproj-offload"):
             weights += model.pictures.stat().st_size
-        return settings, labels, flags, {"weights": weights, "chat": int(chat), "total": int(weights + chat + memory.WORK)}
+        return settings, labels, flags, {"weights": weights, "chat": chat, "total": int(weights + chat + memory.WORK)}
 
     def default(self):
         models = self.models()
@@ -287,7 +327,7 @@ class Manager:
 
     # ----------------------------------------------------------- giving models
 
-    async def want(self, id_, chosen, called):
+    async def want(self, id_, chosen, called, waits=None):
         """An app asks. It gets a place to send its request, or a reason why not."""
         if self.asleep:
             raise Problem("The PC is going to sleep.")
@@ -298,8 +338,9 @@ class Manager:
         for one in self.desk.all.values():
             if called and plain(called).partition("@")[0] == one.name and model.name != one.name:
                 raise Problem(self._not_yet(one))
+        began = time.monotonic()
         while True:
-            one = await self.ready(model, chosen)
+            one = await self.ready(model, chosen, waits=waits, began=began)
             if one.state == "ready":
                 break
         one.busy += 1
@@ -327,9 +368,20 @@ class Manager:
             return False
         return all(one.chosen.get(key) == label for key, label in chosen.items() if key in one.loads)
 
-    async def ready(self, model, chosen=None, by_user=False, anyway=False):
+    async def ready(self, model, chosen=None, by_user=False, anyway=False, waits=None, began=None):
         """This model on the card, loading it if it has to. In turn: one change at a time."""
-        chosen = chosen or {}
+        chosen = {} if chosen is None else chosen
+        began = began or time.monotonic()
+
+        def still():
+            """After each wait: does anybody still want this?"""
+            if self.asleep:
+                raise Problem("The PC is going to sleep.")
+            if self.stopped.get(model.id, 0) > began:
+                raise Problem(f"Loading {model.title} was stopped.")
+            if waits and not waits():
+                raise Problem("The app has left.")
+
         for one in self.running.values():
             if one.state == "ready" and self._suits(one, model, chosen):
                 return one
@@ -337,10 +389,11 @@ class Manager:
             for one in self.running.values():
                 if one.state == "ready" and self._suits(one, model, chosen):
                     return one
-            return await self._load(model, chosen, by_user, anyway)
+            still()
+            return await self._load(model, chosen, by_user, anyway, still)
 
-    async def _load(self, model, chosen, by_user, anyway):
-        engine = self.engine_for(model)
+    async def _load(self, model, chosen, by_user, anyway, still):
+        engine = self.engine_for(model.kind)
         build = self.build_of(engine)
         if self.sandbox_trouble:
             raise Problem(f"Kite can't lock programs in on this PC, so it runs none: {self.sandbox_trouble}")
@@ -358,10 +411,17 @@ class Manager:
         self.troubles.pop(model.id, None)
         self.troubles.pop("card", None)
         for one in [one for one in self.running.values() if one.model.id == model.id]:
-            await self.leave(one)
+            await self.leave(one, still=still)
             if not by_user:
                 self.switches.append(time.monotonic())
-        await self._make_room(model, need, anyway, by_user)
+        while True:      # a setting may be changed while others make way
+            before = labels
+            await self._make_room(model, need, anyway, by_user, still)
+            still()
+            settings, labels, flags, need = self.plan(model, chosen)
+            if labels == before:
+                break
+        # Nothing waits between here and the list of what is running, so going to sleep can't miss it.
         self.count += 1
         one = engines.Running(self.count, model, engine, build, flags, labels, need)
         one.wish, one.loads, one.asked_by_user = False, {setting.key for setting in settings if setting.args}, by_user
@@ -370,13 +430,20 @@ class Manager:
         self.changed()
         try:
             await one.start(self.paths.running, self._ended)
-        except Problem as problem:
+        except Exception as problem:
+            if not one.ending:       # it never ran, so nobody else clears it away
+                self.running.pop(one.number, None)
+                one.state = "gone"
+                one.gone.set()
+                shutil.rmtree(one.folder, ignore_errors=True)
             if one.state == "leaving" or one.given_up:
                 raise Problem(f"Loading {model.title} was stopped.") from None
+            if not isinstance(problem, Problem):
+                problem = Problem(f"The add-on with its engine has a mistake: {told(problem)}")
             self.troubles[model.id] = {"title": f"{model.title} didn't load", "text": problem.text, "detail": problem.detail, "actions": [{"do": "load", "model": model.id, "label": "Try again"}]}
             self.crashes.setdefault(model.id, []).append(time.monotonic())
             self.changed()
-            raise Problem(f"{model.title} didn't load. {problem.text}") from None
+            raise Shown(f"{model.title} didn't load. {problem.text}") from None
         await self.card.look()
         ours = one.pids()
         one.on_card = sum(used for pid, used in self.card.programs if pid in ours)
@@ -388,28 +455,42 @@ class Manager:
         self.changed()
         return one
 
-    async def _make_room(self, model, need, anyway, by_user):
+    async def _make_room(self, model, need, anyway, by_user, still):
         """Kite's own idle models make way; other programs only when the user says so."""
         await self.card.look()
         if not self.card.total:
             return
-        while need["total"] > self.card.free and (others := sorted(self.running.values(), key=lambda one: one.last_used)):
-            # The one that hasn't been used for longest, but no more than it takes.
-            enough = [one for one in others if self.card.free + (one.on_card or one.need["total"]) >= need["total"]]
-            await self.leave((enough or others)[0])
-            if not by_user:
-                self.switches.append(time.monotonic())
+
+        def room(ones):
+            return self.card.free + sum(one.on_card or one.need["total"] for one in ones)
+
+        async def make_way():
+            while need["total"] > self.card.free and self.running:
+                # Those that aren't writing, if they are enough. Of them the one that
+                # hasn't been used for longest, but no more than it takes.
+                others = sorted(self.running.values(), key=lambda one: (one.busy > 0, one.last_used))
+                idle = [one for one in others if not one.busy]
+                others = idle if room(idle) >= need["total"] else others
+                await self.leave(next((one for one in others if room([one]) >= need["total"]), others[0]), still=still)
+                if not by_user:
+                    self.switches.append(time.monotonic())
+
+        other = self.card.biggest(but=self._our_pids())
+        taken = other is not None and other[1] >= BIG
+        if anyway or not taken or room(self.running.values()) >= need["total"]:   # else they would make way for nothing
+            await make_way()
         if need["total"] <= self.card.free or anyway:
             return
-        other = self.card.biggest()
-        if other and other[1] >= BIG:
+        if taken:
             unit, name = await asyncio.to_thread(program, other[0])
             title, free = next(((title, free) for known, title, free in self.kite.neighbours if known == unit), (name, None))
             if free and self.settings["free_card"]:
                 await self._free(free)
+                if room(self.running.values()) >= need["total"]:
+                    await make_way()
                 if need["total"] <= self.card.free:
                     return
-            text = f"{title} is using {gb(other[1])}. {model.title} needs {gb(need['total'])} and {gb(self.card.free)} is free."
+            text = f"{title} is using {gb(other[1])}. {model.title} needs {gb(need['total'])}, and {gb(room(self.running.values()))} is left for it."
             actions = [{"do": "load", "model": model.id, "free": True, "label": f"Unload {title}'s model and load {model.title}"}] if free else [{"do": "load", "model": model.id, "label": "Try again"}]
             actions.append({"do": "load", "model": model.id, "anyway": True, "label": "Load it anyway, slower"})
             self.troubles["card"] = {"title": f"{title} has the card", "text": text, "actions": actions, "always": bool(free)}
@@ -417,8 +498,9 @@ class Manager:
             if not by_user and time.monotonic() - self.warned > 600:
                 self.warned = time.monotonic()
                 self.notify(f"{model.title} needs the card", text)
-            raise CardTaken(f"{model.title} can't load: the graphics card is full. {text} Open Kite to make room.")
-        if self.card.free < need["total"] * 0.5:
+            raise Shown(f"{model.title} can't load: the graphics card is full. {text} Open Kite to make room.")
+        # A model larger than the card may run partly from normal memory, but not nearly all of it.
+        if self.card.free < min(need["total"], self.card.total) * 0.5:
             raise Problem(f"{model.title} needs {gb(need['total'])} of the card and only {gb(self.card.free)} is free. Close something that uses it.")
 
     async def _free(self, command):
@@ -443,15 +525,22 @@ class Manager:
                 return
             await asyncio.sleep(0.15)
 
-    async def leave(self, one, patience=120):
+    async def leave(self, one, patience=120, still=None):
         """Off the card, once the replies under way are finished."""
+        if still:
+            still()
         one.wish = True
         deadline = time.monotonic() + patience
-        while one.busy and one.state == "ready":
-            if time.monotonic() > deadline:
-                one.wish = False
-                raise Problem(f"{one.model.title} is still writing for another app.")
-            await asyncio.sleep(0.1)
+        try:
+            while one.busy and one.state == "ready":
+                if time.monotonic() > deadline:
+                    raise Problem(f"{one.model.title} is still writing for another app.")
+                if still:
+                    still()
+                await asyncio.sleep(0.1)
+        except Problem:
+            one.wish = False
+            raise
         one.had = one.pids()
         await one.stop()
         await self._freed(one)
@@ -459,6 +548,8 @@ class Manager:
     async def unload(self, model=None):
         """Now, whatever it is doing. This is the user's own wish."""
         gone = []
+        for each in [model] if model else self.library.models:
+            self.stopped[each.id] = time.monotonic()     # also for those still waiting in line
         for one in list(self.running.values()):
             if model is None or one.model.id == model.id:
                 one.given_up, one.had = True, one.pids()
@@ -478,7 +569,7 @@ class Manager:
         if one.quiet:
             one.quiet.cancel()
         minutes = int(self.settings["quiet"])
-        one.quiet = self.loop.call_later(minutes * 60, lambda: asyncio.create_task(self._leave_quietly(one))) if minutes else None
+        one.quiet = self.loop.call_later(minutes * 60, lambda: self.spawn(self._leave_quietly(one))) if minutes else None
 
     async def _leave_quietly(self, one):
         if one.busy or one.state != "ready":
@@ -546,26 +637,23 @@ class Manager:
         self.save()
         self.changed()
         if one.args and any(run.model.id == model.id and run.chosen.get(key) != label for run in self.running.values()):
-            await self.ready(model, {key: label for key, label in self.plan(model)[1].items()}, by_user=True)
+            # The saved choices themselves, not a copy: what is changed during the wait counts too.
+            await self.ready(model, self.saved(model), by_user=True)
 
     async def look(self, text):
         await self.card.look()
-        ours = sum(one.on_card for one in self.running.values())
-        found = await asyncio.to_thread(getting.look, text, self.kite.suggestions, (self.card.free + ours) or 8 << 30)
+        found = await asyncio.to_thread(getting.look, text, self.kite.suggestions, (self.card.free + self._ours()) or 8 << 30)
         if "list" not in found:
             self.found[found["repo"]] = found
             found["engine"] = self._engine_note(found["kind"])
         return getting.summary(found)
 
     def _engine_note(self, kind):
-        special = next((one for one in self.kite.engines if one.kinds and kind in one.kinds), None)
-        if special:
-            if self.build_of(special):
-                return ""
-            return f"It needs {special.title}. Kite makes that on this PC, once, in about 7 minutes." if isinstance(special.source, Git) else f"It needs {special.title}, which comes with it."
-        usual = next((one for one in self.kite.engines if one.kinds is None), None)
-        build = self.build_of(usual) if usual else None
-        if kind and build and build.kinds and kind not in build.kinds:
+        engine = self.engine_for(kind)
+        build = self.build_of(engine)
+        if engine.kinds and not build:
+            return f"It needs {engine.title}. Kite makes that on this PC, once, in about 7 minutes." if isinstance(engine.source, Git) else f"It needs {engine.title}, which comes with it."
+        if not engine.kinds and kind and build and build.kinds and kind not in build.kinds:
             return "This model is newer than your llama.cpp. Look for a newer one in Settings first."
         return ""
 
@@ -580,12 +668,12 @@ class Manager:
         if not 0 <= index < len(found["sizes"]):
             raise Problem("There is no such size.", 404)
         size = found["sizes"][index]
-        engine = next((one for one in self.kite.engines if one.kinds and found["kind"] in one.kinds), None) or next((one for one in self.kite.engines if one.kinds is None), None)
+        engine = self.engine_for(found["kind"])
         name = found.get("name") or re.sub(r"[\s_]+", "-", found["title"].lower())
-        return self.desk.add(name, found["title"], size["items"], engine.key if engine and not self.build_of(engine) else None)
+        return self.desk.add(name, found["title"], size["items"], None if self.build_of(engine) else engine.key)
 
     async def get_engine(self, model):
-        engine = self.engine_for(model)
+        engine = self.engine_for(model.kind)
         if not self.build_of(engine):
             return self.desk.add(model.name, model.title, [], engine.key)
 
@@ -593,26 +681,34 @@ class Manager:
         """Out of sight at once; the file goes ten seconds later, so it can be undone."""
         if not any(Path(file).is_relative_to(self.paths.models) for file in model.files):
             raise Problem(f"It is in a folder of your own. Delete it there: {model.path}")
-        await self.unload(model)
-        self.removed[model.id] = {"model": model, "timer": self.loop.call_later(10, lambda: asyncio.create_task(self._delete(model)))}
+        entry = self.removed[model.id] = {"model": model, "timer": None}
         self.tell_door()
         self.changed()
+        await self.unload(model)
+        if self.removed.get(model.id) is entry:
+            entry["timer"] = self.loop.call_later(10, lambda: self.spawn(self._delete(model)))
 
     def undo_remove(self, id_):
         if entry := self.removed.pop(id_, None):
-            entry["timer"].cancel()
+            if entry["timer"]:
+                entry["timer"].cancel()
             self.tell_door()
             self.changed()
 
+    def undo_removes(self, files):
+        """Someone wants these files again after all."""
+        for id_ in [id_ for id_, entry in self.removed.items() if files & set(map(Path, entry["model"].files))]:
+            self.undo_remove(id_)
+
     async def _delete(self, model):
+        self.library.models = [other for other in self.library.models if other.id != model.id]
+        folder = Path(model.path).parent
         for file in model.files:
             Path(file).unlink(missing_ok=True)
-        folder = Path(model.path).parent
-        if not any("mmproj" not in file.name for file in folder.glob("*.gguf")) and folder.is_relative_to(self.paths.models):
-            used = {other.pictures for other in self.models()}
-            for file in folder.glob("*mmproj*.gguf"):
-                if file not in used:
-                    file.unlink(missing_ok=True)
+        if model.pictures:
+            self.sweep([model.pictures])
+        if not any("mmproj" not in file.name for file in folder.glob("*.gguf")):
+            self.sweep(folder.glob("*mmproj*.gguf"))
         self.settings["models"].pop(model.id, None)
         for facts in self.facts.values():
             facts.pop(model.id, None)
@@ -623,6 +719,13 @@ class Manager:
         self.removed.pop(model.id, None)
         self.tell_door()
         self.changed()
+
+    def sweep(self, files):
+        """Deletes those of Kite's own files that no model and no download needs."""
+        used = {Path(file) for model in self.library.models for file in [*model.files, model.pictures] if file} | self.desk.places()
+        for file in map(Path, files):
+            if file.is_relative_to(self.paths.models) and file not in used:
+                file.unlink(missing_ok=True)
 
     def tidy(self):
         """Empty folders of models that are gone."""
@@ -671,24 +774,34 @@ class Manager:
             newer["step"] = ""
             raise
         self.settings["engines"][newer["engine"]] = newer["version"]
+        self.settings["before"][newer["engine"]] = newer["now"]
         self.save()
         self._old_engines(newer["engine"], keep=(newer["version"], newer["now"]))
-        self.newer = {"engine": newer["engine"], "version": "", "now": newer["version"], "was": newer["now"]}
+        self.newer = {"engine": newer["engine"], "version": "", "now": newer["version"], "done": True}
         self.changed()
         return self.newer
 
     def previous_engine(self):
         """Back to the one before, when a new one turns out worse."""
-        for key in list(self.settings["engines"]):
-            self.settings["engines"].pop(key)
+        for key, version in self.previous().items():
+            self.settings["engines"][key] = version
+            self.settings["before"].pop(key)
         self.newer = None
         self.save()
         self.changed()
 
+    def previous(self):
+        """The engines one can go back to: the versions before the last update that are still here."""
+        found = {}
+        for key, version in self.settings["before"].items():
+            if version != self.settings["engines"].get(key) and version in self._versions(key) and any(one.key == key for one in self.kite.engines):
+                found[key] = version
+        return found
+
     def _old_engines(self, key, keep):
-        in_use = {one.build.version for one in self.running.values()}
-        for folder in self.paths.engines.glob(f"{key}-*"):
-            if folder.name.removeprefix(f"{key}-") not in {*keep, *in_use}:
+        in_use = {one.build.folder for one in self.running.values()}
+        for version, folder in self._versions(key).items():
+            if version not in keep and folder not in in_use:
                 shutil.rmtree(folder, ignore_errors=True)
 
     def change(self, key, value):
@@ -769,28 +882,36 @@ class Manager:
                 watcher(text)
 
     def state(self):
-        on_side = {name: used for name, used in self._others()}
+        models = [self._model(model) for model in self.models()]     # first, since this finds mistakes in add-ons
         return {
             "version": VERSION, "address": f"http://127.0.0.1:{self.port}/v1", "port": self.port, "open": self.door_state == "open",
-            "card": {"name": self.card.name.replace("NVIDIA ", "").replace("GeForce ", ""), "total": self.card.total, "free": self.card.free, "ours": sum(one.on_card for one in self.running.values()),
-                     "others": [{"name": name, "used": used} for name, used in on_side.items()]},
-            "models": [self._model(model) for model in self.models()],
+            "card": {"name": self.card.name.replace("NVIDIA ", "").replace("GeForce ", ""), "total": self.card.total, "free": self.card.free, "ours": self._ours(),
+                     "others": [{"name": name, "used": used} for name, used in self._others()]},
+            "models": models,
             "removed": [{"id": id_, "title": entry["model"].title} for id_, entry in self.removed.items()],
             "getting": [one.show() for one in self.desk.all.values() if one.items],
             "suggestions": [self._suggestion(one) for one in self.kite.suggestions],
             "troubles": self._troubles(),
             "notes": self._notes(),
-            "newer": self.newer,
+            "newer": self.newer, "previous": self.previous().get("llama", ""),
             "settings": {"quiet": self.settings["quiet"], "quiet_choices": QUIET, "folders": [str(self.paths.models)] + self.settings["folders"], "free_card": self.settings["free_card"],
+                         "frees": [title for _, title, free in self.kite.neighbours if free and shutil.which(os.path.expanduser(free[0]))], "unreadable": [{"file": file, "why": why} for file, why in self.library.troubles],
                          "origins": self.settings["origins"], "refused": self.refused},
             "engines": [{"key": one.key, "title": one.title, "version": build.version if (build := self.build_of(one)) else ""} for one in self.kite.engines],
-            "addons": self.report, "addon_folder": str(self.paths.own_addons),
+            "addons": [{**row, "error": row["error"] or self.kite.wrong.get(row["name"], "")} for row in self.report], "addon_folder": str(self.paths.own_addons),
             "privacy": self._privacy(),
         }
 
+    def _our_pids(self):
+        return set().union(*(one.pids() for one in self.running.values()))
+
+    def _ours(self):
+        """What Kite's models have of the card at this moment, also one that is still loading."""
+        ours = self._our_pids()
+        return sum(used for pid, used in self.card.programs if pid in ours)
+
     def _others(self):
-        ours = set().union(*(one.pids() for one in self.running.values())) if self.running else set()
-        found = {}
+        ours, found = self._our_pids(), {}
         for pid, used in self.card.programs:
             if pid not in ours and used >= 200 << 20:
                 unit, name = program(pid)
@@ -812,12 +933,20 @@ class Manager:
         notes = []
         now = time.monotonic()
         if len([then for then in self.switches if now - then < 300]) >= 4:
-            notes.append({"text": "Apps keep asking for different models or settings, so Kite keeps reloading. Give them all the same name to stop that."})
+            notes.append({"key": "switches", "text": "Apps keep asking for different models or settings, so Kite keeps reloading. Give them all the same name to stop that."})
         if self.asked_for and self.asked_for["answered"]:
-            notes.append({"text": f"An app asked for “{self.asked_for['called'][:60]}”, which Kite doesn't have. {self.asked_for['answered']} answered."})
+            notes.append({"key": "asked", "text": f"An app asked for “{self.asked_for['called'][:60]}”, which Kite doesn't have. {self.asked_for['answered']} answered."})
         for origin in self.refused:
-            notes.append({"text": f"{origin} tried to use Kite and was stopped.", "origin": origin})
+            notes.append({"key": origin, "text": f"{origin} tried to use Kite and was stopped.", "origin": origin})
         return notes
+
+    def hide_note(self, key):
+        if key == "switches":
+            self.switches.clear()
+        elif key == "asked":
+            self.asked_for = None
+        else:
+            self.refused = [origin for origin in self.refused if origin != key]
 
     def _privacy(self):
         limits = sandbox.limits()
@@ -827,25 +956,29 @@ class Manager:
         if not limits["no_dumps"]:
             gaps.append("If a program crashes, Linux may keep a copy of its memory.")
         if not (self.sleep_guard and self.sleep_guard.holds):
-            gaps.append("Kite can't clear its memory before the PC sleeps. Unload the model yourself first.")
+            gaps.append("Kite can't clear its memory before the PC sleeps. Stop it yourself first: systemctl --user stop kite")
         return {"gaps": gaps}
 
     def _suggestion(self, one):
         have = any(model.name.partition(":")[0] == one.name for model in self.models())
-        free = self.card.free + sum(run.on_card for run in self.running.values())
-        need = [int(bytes_ * 1.02) + (1300 << 20) for _, _, bytes_, _ in one.sizes]
+        free = self.card.free + self._ours()
+        need = [bytes_ + (700 << 20) for _, _, bytes_, _ in one.sizes]
         return {"name": one.name, "title": one.title, "by": one.by, "about": one.about, "repo": one.repo, "have": have,
+                "best": getting.fitting([bytes_ for _, _, bytes_, _ in one.sizes], free) if free else 0,
                 "sizes": [{"title": title, "bytes": bytes_, "text": gb(bytes_), "note": note, "over": max(0, need[i] - free) if free else 0} for i, (title, _, bytes_, note) in enumerate(one.sizes)]}
 
     def _model(self, model):
-        engine = self.engine_for(model)
-        build = self.build_of(engine)
+        try:
+            engine = self.engine_for(model.kind)
+        except Problem as problem:
+            engine = addons.Engine("", problem.text, None)
+        build = self.build_of(engine) if engine.source else None
         run = next((one for one in self.running.values() if one.model.id == model.id and one.state != "gone"), None)
         try:
             settings, labels, flags, need = self.plan(model)
             error = ""
-        except Exception as problem:   # an add-on's function failed
-            settings, labels, need, error = [], {}, {"weights": 0, "chat": 0, "total": 0}, where(problem)
+        except Exception as problem:   # an add-on's mistake
+            settings, labels, need, error = [], {}, {"weights": 0, "chat": 0, "total": 0}, problem.text if isinstance(problem, Problem) else told(problem)
         state = "off" if not run else {"starting": "loading", "ready": "ready", "leaving": "leaving"}[run.state]
         if state == "ready" and run.busy:
             state = "measuring" if run.measuring else "writing"
@@ -854,7 +987,7 @@ class Manager:
         spill = 0
         if run and run.state == "ready" and run.on_card and run.need["total"] - run.on_card > 700 << 20:
             spill = run.need["total"] - run.on_card
-        free = self.card.free + (run.on_card if run else 0)
+        free = self.card.free + self._ours()      # Kite's other models would make way
         speeds = self.facts["speeds"].get(model.id, [])
         rows = []
         for one in settings:
@@ -874,7 +1007,7 @@ class Manager:
             "settings": rows, "running": run.chosen if run else None,
             "need": need, "short": max(0, need["total"] - free) if self.card.total else 0, "spill": spill, "on_card": run.on_card if run else 0,
             "engine": {"title": engine.title, "version": build.version if build else "", "ready": bool(build), "made": isinstance(engine.source, Git),
-                       "getting": next((one.show() for one in self.desk.all.values() if not one.items and one.engine == engine.key), None)}, "error": error, "pictures": bool(model.pictures),
+                       "getting": next((one.show() for one in self.desk.all.values() if one.engine and one.engine == engine.key and one.step != "here" and not (one.items and (one.paused or one.error))), None)}, "error": error, "pictures": bool(model.pictures),
         }
 
 
