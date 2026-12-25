@@ -322,7 +322,7 @@ class Getting(World):
         await self.until(lambda: len(self.kite.desk.all) == 1)
         self.kite.desk.add("same-3b", "Same 3B", [self.item("c/Same-3B-GGUF", "Same-3B-Q8_0.gguf", size=6100)], None)
         await self.until(lambda: len(self.kite.desk.all) == 1)
-        self.assertEqual({model.name for model in self.kite.models()}, {"tiny-thinker-1b", "same-3b", "same-3b:q8_0-b"})
+        self.assertEqual({model.name for model in self.kite.models()}, {"tiny-thinker-1b", "same-3b", "same-3b:q8_0-c"})
 
     async def test_cancelling_leaves_nothing_behind(self):
         items = [self.item("a/Big-70B-GGUF", "Big-70B-Q8_0-00001-of-00002.gguf"), self.item("a/Big-70B-GGUF", "Big-70B-Q8_0-00002-of-00002.gguf", slow=1.5)]
@@ -340,7 +340,7 @@ class Getting(World):
             self.kite.desk.add("glimmer-1.5", "Glimmer 1.5", [self.item(repo, place.split("/")[-1], "muse-glimmer", size), self.item(one.repo, extra, "clip", slow=0.5)], None)
         await self.done()
         pictures = self.paths.models / one.repo / extra
-        first, second = self.kite.model("glimmer-1.5"), self.kite.model("glimmer-1.5:ud-q2_k_xl")
+        first, second = sorted((model for model in self.kite.models() if model.kind == "muse-glimmer"), key=lambda model: -model.bytes)
         self.assertEqual((first.pictures, second.pictures), (pictures, pictures))
         await self.kite._delete(first)
         self.assertTrue(pictures.exists())

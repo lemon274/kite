@@ -45,8 +45,9 @@ class Files(unittest.TestCase):
 
     def test_two_sizes_of_one_model(self):
         gguf(self.root / "x/Thing-3B-Q4_K_M.gguf", "llama", 4000)
+        os.utime(self.root / "x/Thing-3B-Q4_K_M.gguf", (5, 5))
         gguf(self.root / "x/Thing-3B-Q8_0.gguf", "llama", 8000)
-        self.assertEqual({m.name: m.size for m in models.Library([self.root]).scan()}, {"thing-3b": "Q8_0", "thing-3b:q4_k_m": "Q4_K_M"})
+        self.assertEqual({m.name: m.size for m in models.Library([self.root]).scan()}, {"thing-3b": "Q4_K_M", "thing-3b:q8_0": "Q8_0"})
 
     def test_parts_and_companions(self):
         for i in (1, 2):
@@ -162,7 +163,10 @@ class Shop(BaseHTTPRequestHandler):
             rest = rest[:len(rest) // 2]
         elif shop.wrong > 0:
             shop.wrong -= 1
-        self.wfile.write(rest)
+        try:
+            self.wfile.write(rest)
+        except ConnectionError:      # the test had enough
+            pass
 
     def log_message(self, *_):
         pass
