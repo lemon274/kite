@@ -180,6 +180,8 @@ class Fetching(unittest.TestCase):
         self.addCleanup(self.shop.shutdown)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        self.addCleanup(setattr, hub, "SPARE", hub.SPARE)
+        hub.SPARE = 0                  # the tests may run where there isn't much room
         self.path = Path(folder.name) / "m/x.gguf"
         Shop.data, Shop.cuts, Shop.wrong, Shop.seen = os.urandom(3 << 20), 0, 0, []
         self.sha, self.stop, self.told = hashlib.sha256(Shop.data).hexdigest(), threading.Event(), []

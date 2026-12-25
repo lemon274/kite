@@ -7,6 +7,8 @@ can't write a file; the others run in the service, which never sees a request.
 """
 
 import importlib.util
+import re
+import shlex
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -103,66 +105,102 @@ class Kite:
         self.hooks, self.suggestions, self.neighbours = [], [], []
         self.wrong = {}           # add-on -> the error one of its functions made
 
-    def engine(self, key, title, source, **more):
-        self._replace(self.engines, Engine(key, title, source, **more))
+    # What an add-on declares is made into the right kinds here, where a mistake
+    # still names its file. Later, everything may rely on it.
+
+    def engine(self, key, title, source, kinds=None, **more):
+        if not isinstance(source, (Release, Git)):
+            raise TypeError(f"{key}: its source has to be a Release or a Git")
+        if not re.fullmatch(r"[\w-]+", key):
+            raise ValueError(f"{key}: use only letters, digits and - for an engine's key")
+        if isinstance(source, Git):
+            source.commit, source.options = str(source.commit), texts(source.options)
+        else:
+            source.tag, source.files = str(source.tag), texts(source.files)
+        self._replace(self.engines, Engine(key, str(title), source, texts(kinds), **more))
 
     def setting(self, key, title, choices, default=None, **more):
         """A choice per model, drawn in the window."""
-        if not isinstance(choices, dict):
-            choices = {str(choice): choice for choice in choices}
+        choices = {str(label): value for label, value in (choices.items() if isinstance(choices, dict) else ((choice, choice) for choice in choices))}
+        if not choices:
+            raise ValueError(f"{key}: it has no choices")
         default = str(default) if default is not None else next(iter(choices))
         if default not in choices:
             raise ValueError(f"{key}: {default} isn't one of its choices")
-        self.settings.append(Setting(key, title, choices, default, addon=self.addon, **more))
+        if isinstance(more.get("models"), str):
+            more["models"] = [more["models"]]
+        more["help"] = str(more.get("help") or "")
+        more["notes"] = {str(label): str(note) for label, note in dict(more.get("notes") or {}).items()}
+        more["table"] = [[str(cell) for cell in row] for row in more.get("table") or []]
+        self.settings.append(Setting(str(key), str(title), choices, default, addon=self.addon, **more))
 
     def flags(self, kinds, make):
         """Options a kind of model always starts with: make(model, chosen) -> {"--option": value}."""
-        self.flag_makers.append((kinds, make, self.addon))
+        self.flag_makers.append((texts(kinds), make, self.addon))
 
     def memory(self, kinds, count):
         """The size of the chat on the card: count(model, chosen, tokens) -> bytes."""
-        self.memories.append((kinds, count, self.addon))
+        self.memories.append((texts(kinds), count, self.addon))
 
     def on_request(self, look):
         """look(request) sees each request and may change request.body, also the model's name in it."""
         self.hooks.append(look)
 
-    def suggest(self, name, title, **more):
-        self.suggestions.append(Suggestion(name, title, **more))
+    def suggest(self, name, title, sizes, repo, by="", about="", extra=(), kind="", stems=()):
+        """A model on the first screen. Each size: what to call it, its file, how many bytes, and a note."""
+        sizes = [(str(size), str(file), int(count), str(note)) for size, file, count, note in sizes]
+        if not sizes or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+            raise ValueError(f"{name}: it needs a repo, as in owner/name, and at least one size")
+        self.suggestions.append(Suggestion(str(name), str(title), str(by), str(about), repo, sizes, texts(extra), str(kind), texts(stems)))
 
     def neighbour(self, unit, title, free=None):
         """Another program that uses the card, and the command that makes it let go."""
-        self.neighbours.append((unit, title, free))
+        self.neighbours.append((str(unit), str(title), shlex.split(free) if isinstance(free, str) else texts(free)))
 
     @staticmethod
     def _replace(items, item):
         items[:] = [one for one in items if one.key != item.key] + [item]
 
 
+def texts(some):
+    """A list of texts; one alone may be given without the list."""
+    return None if some is None else [some] if isinstance(some, str) else [str(one) for one in some]
+
+
 LISTS = ("engines", "settings", "flag_makers", "memories", "hooks", "suggestions", "neighbours")
 
 
-def load(paths, guard=None):
-    """All add-ons, and what was wrong with those that didn't load."""
+def load(paths, guard=None, without=()):
+    """All add-ons, and what was wrong with those that didn't load. `guard` is a
+    file that names the ones that ended Kite while it loaded them; they are left
+    out until they change. `without` names more of them."""
     kite, report = Kite(), []
     ours, own_ones = ({file.stem: file for file in sorted(Path(folder).glob("*.py"))} if Path(folder).is_dir() else {} for folder in (paths.addons, paths.own_addons))
     files = {**ours, **own_ones}
-    stuck = guard.read_text().strip() if guard and guard.exists() else ""
+    stuck = set(without) & set(own_ones)
+    if guard and guard.exists():
+        since = guard.stat().st_mtime
+        stuck |= {name for name in guard.read_text().split("\n") if name in own_ones and own_ones[name].exists() and own_ones[name].stat().st_mtime <= since}
+
+    def mark(names):
+        if guard and names:
+            guard.write_text("\n".join(sorted(names)))
+        elif guard:
+            guard.unlink(missing_ok=True)
+
     for name, file in files.items():
         own = name in own_ones
-        if name == stuck and own:
-            report.append({"name": name, "own": own, "error": "Kite stopped while it was loading this one, so it is left out. Change the file to try again."})
-            if guard.stat().st_mtime >= file.stat().st_mtime:
-                continue
-            report.pop()
-        if guard and own:
-            guard.write_text(name)
-        error = _set_up(kite, name, file)
-        if guard and own:
-            guard.unlink(missing_ok=True)
+        if own and name in stuck:
+            error = "Kite stopped while it was loading this one, so it is left out. Change the file to try again."
+        elif own:
+            mark(stuck | {name})
+            error = _set_up(kite, name, file)
+            mark(stuck)
+        else:
+            error = _set_up(kite, name, file)
         if error and own and name in ours and not _set_up(kite, name, ours[name]):
-            error += ". Until then Kite's own is used"
-        report.append({"name": name, "own": own, "error": error})
+            error = error.rstrip(".") + ". Until then Kite's own is used."
+        report.append({"name": name, "own": own, "error": error, "stuck": own and name in stuck})
     return kite, report
 
 
@@ -203,11 +241,27 @@ def settings_for(kite, model, engine=None, known=None):
     return list(found.values())
 
 
+def options(more):
+    """What an add-on wants on the command line, once it is sure to be that."""
+    if more is None:
+        return {}
+    if not isinstance(more, dict) or not all(isinstance(name, str) for name in more):
+        raise TypeError('options have to look like {"--name": value}')
+    for name, value in more.items():
+        if value is None or value is False:
+            continue
+        if name in ("--ctx-size", "--ubatch-size") and (value is True or not isinstance(value, int)):
+            raise TypeError(f"{name} has to be a whole number")
+        if name == "--override-kv" and not isinstance(value, str):
+            raise TypeError(f"{name} has to be a text")
+    return more
+
+
 def usable(setting, model, known):
     """An older engine may not have an option yet; it would refuse to start.
     `known` are the ones it has, or None when nobody can tell."""
     for value in setting.choices.values() if setting.args else ():
-        if any(name.startswith("--") and known is not None and name not in known for name in (setting.args(value, model) or {})):
+        if any(name.startswith("--") and known is not None and name not in known for name in options(setting.args(value, model))):
             return False
     return True
 
@@ -231,7 +285,7 @@ def arguments(kite, model, settings, chosen):
     flags = {}
 
     def add(more):
-        for name, value in (more or {}).items():
+        for name, value in options(more).items():
             if value is None or value is False:
                 flags.pop(name, None)
             elif name == "--override-kv" and name in flags:
@@ -247,7 +301,10 @@ def arguments(kite, model, settings, chosen):
                 kite.wrong[addon] = told(problem)
     for one in settings:
         if one.args:
-            add(one.args(one.choices[chosen[one.key]], model))
+            try:
+                add(one.args(one.choices[chosen[one.key]], model))
+            except Exception as problem:
+                kite.wrong[one.addon] = told(problem)
     return flags
 
 

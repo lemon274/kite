@@ -90,16 +90,17 @@ class Library:
         for name, same in taken.items():
             # The one that has been here longest keeps the plain name, so a name
             # apps use never comes to mean another file.
+            # Each knows its longer names as well, also when it is the only one:
+            # an app that was set up with one goes on when the others are removed.
             for i, model in enumerate(sorted(same, key=lambda m: (m.path.stat().st_mtime_ns if m.path.exists() else 0, m.path.name))):
-                if len(same) > 1:
-                    # The same size from two makers gets the maker's name as well, and then a number.
-                    long = f"{name}:{(model.size or str(i + 1)).lower()}"
-                    maker = f"{long}-{model.path.parent.parent.name.lower()}"
-                    long = next(one for one in (long, maker, *(f"{long}-{n}" for n in range(2, 1000))) if one not in given)
-                    given.add(long)
-                    model.also.append(long)
-                    if i:
-                        model.name = long
+                # The same size from two makers gets the maker's name as well, and then a number.
+                long = f"{name}:{(model.size or str(i + 1)).lower()}"
+                maker = f"{long}-{model.path.parent.parent.name.lower()}"
+                model.also += [long, maker]
+                long = next(one for one in (long, maker, *(f"{long}-{n}" for n in range(2, 1000))) if one not in given)
+                given.add(long)
+                if i:
+                    model.name = long
         self.troubles = troubles
         self.models = sorted(found, key=lambda model: (model.title.lower(), -model.bytes))
         return self.models
@@ -130,7 +131,7 @@ def find(models, name):
         return None, {}
     model = next((m for m in models if plain(m["name"]) == name), None) or next((m for m in models if name in map(plain, m["also"])), None)
     if model is None:
-        known = {word for m in models for word in words(m["name"] + " " + " ".join(m["also"])) if len(word) > 3 and word.isalpha() and word not in PLAIN}
+        known = {word for m in models for one in (m["name"], *m["also"]) for word in words(one.partition(":")[0]) if len(word) > 3 and word.isalpha() and word not in PLAIN}
         if any(difflib.get_close_matches(word, known, 1, 0.8) for word in words(name)):
             raise Problem(f"There is no model called {name}. Kite has: {', '.join(m['name'] for m in models)}.", 404)
         return None, {}

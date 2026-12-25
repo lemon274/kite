@@ -97,7 +97,7 @@ async def install(paths, engine, stop, tell, chosen=""):
         shutil.rmtree(final, ignore_errors=True)
         work.rename(final)
         return Installed(final, facts)
-    except hub.Stopped:
+    except (hub.Stopped, asyncio.CancelledError):   # cancelled: Kite itself is ending
         keep = isinstance(engine.source, Git)
         raise
     except Problem:
@@ -117,9 +117,17 @@ def _work(paths, engine, version):
     return paths.engines / f".{engine.key}-{version}.new"
 
 
-def forget(paths, engine):
-    """What is left of a build nobody wants any more."""
-    shutil.rmtree(_work(paths, engine, version_of(engine.source)), ignore_errors=True)
+def forget(paths, key, source=None, but=""):
+    """What is left of an engine nobody waits for any more: half-made ones, but
+    not the version `but`, and half a download of `source`. Another engine's key
+    may begin the same way, so the rest of the name has to be a version."""
+    for folder in paths.engines.glob(f".{glob.escape(key)}-*.new"):
+        version = folder.name[len(key) + 2:-4]
+        if version != but and re.fullmatch(r"[0-9a-f]{10}", version):
+            shutil.rmtree(folder, ignore_errors=True)
+    for pattern in source.files if isinstance(source, Release) else ():
+        for part in paths.engines.glob(pattern + ".part"):
+            part.unlink(missing_ok=True)
 
 
 def _surroundings(program):
@@ -326,6 +334,8 @@ class Running:
         except asyncio.TimeoutError:
             await self.stop()
             raise Problem(f"It still wasn't ready after {limit // 60} minutes, so Kite stopped it.") from None
+        if self.state != "starting":     # stopped just as it said that it is ready
+            raise self.why()
         # From here on its output could quote a chat. It goes from the pipe to
         # nowhere inside Linux, and never into this program.
         loop.remove_reader(out)

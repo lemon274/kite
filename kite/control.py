@@ -103,7 +103,7 @@ class Control:
         if what == "look":
             return await manager.look(str(wish.get("text", ""))[:400])
         if what == "get":
-            one = await manager.get(str(wish.get("repo", "")), wish.get("size"))
+            one = await manager.get(str(wish.get("repo", "")), wish.get("size"), wish.get("file"))
             return {"id": one.id, "name": one.name, "title": one.title, "file": one.file}
         if what == "engine":
             await manager.get_engine(model)

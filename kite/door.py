@@ -34,9 +34,9 @@ class Request:
 
 
 class Door:
-    def __init__(self, paths, control, tables):
+    def __init__(self, paths, control, tables, without=()):
         self.paths, self.tables = paths, tables
-        self.kite, self.report = addons.load(paths)
+        self.kite, self.report = addons.load(paths, without=without)
         self.by_id = {one.id: one for one in self.kite.settings}
         self.state = {"models": [], "port": 0, "origins": [], "running": {}}
         self.asked, self.count, self.held, self.open = {}, 0, 0, 0
@@ -416,7 +416,7 @@ async def main(arguments):
         control[1].write(json.dumps({"open": problem}).encode() + b"\n")
         await control[1].drain()
         return
-    door = Door(paths, control, arguments["tables"])
+    door = Door(paths, control, arguments["tables"], arguments["without"])
     door.tell(ready=True, report=door.report)
     server = await asyncio.start_server(door.serve, sock=socket.socket(fileno=arguments["listen"]), limit=http1.HEAD, backlog=256)
     ticking = asyncio.create_task(door.tick())

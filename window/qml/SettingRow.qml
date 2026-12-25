@@ -21,7 +21,7 @@ ColumnLayout {
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignTop
             spacing: 4
-            Words { text: row.setting.title ?? ""; weight: 560 }
+            Words { Layout.fillWidth: true; text: row.setting.title ?? ""; weight: 560; wrapMode: Text.Wrap }
             Words {
                 Layout.fillWidth: true
                 visible: text !== ""

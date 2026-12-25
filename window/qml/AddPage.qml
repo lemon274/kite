@@ -29,9 +29,9 @@ ColumnLayout {
             size = value.best ?? 0;
         });
     }
-    function get(repo: string, size: int): void {
+    function get(from: var, size: int): void {
         busy = "get";
-        kite.ask({ "do": "get", "repo": repo, "size": size }, (value, error) => {
+        kite.ask({ "do": "get", "repo": from.repo, "size": size, "file": from.sizes[size].file }, (value, error) => {
             busy = "";
             problem = error;
             if (!error) {
@@ -81,7 +81,7 @@ ColumnLayout {
                     Layout.topMargin: 8
                     spacing: 8
                     Btn { visible: !tile.one.have && !!tile.coming; text: "Show it"; onClicked: win.show_("getting:" + tile.coming.id) }
-                    Btn { visible: !tile.one.have && !tile.coming; kind: "strong"; text: "Get it"; enabled: !page.busy; onClicked: page.look(tile.one.name, value => page.get(value.repo, value.best)) }
+                    Btn { visible: !tile.one.have && !tile.coming; kind: "strong"; text: "Get it"; enabled: !page.busy; onClicked: page.look(tile.one.name, value => page.get(value, value.best)) }
                     Btn { text: tile.one.have ? "Get another size" : "Other sizes"; enabled: !page.busy; onClicked: page.look(tile.one.name, null) }
                 }
             }
@@ -168,7 +168,7 @@ ColumnLayout {
         Row {
             Layout.topMargin: 10
             spacing: 8
-            Btn { kind: "strong"; text: "Get it"; enabled: !page.busy; onClicked: page.get(page.found.repo, page.size) }
+            Btn { kind: "strong"; text: "Get it"; enabled: !page.busy; onClicked: page.get(page.found, page.size) }
             Btn { text: "Cancel"; onClicked: page.found = null }
         }
     }

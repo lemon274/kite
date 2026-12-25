@@ -56,7 +56,7 @@ def name_and_choices(line, text):
     """dory-2.0@4 into the model and its choices."""
     from .models import find
     state = line.ask(do="state")
-    rows = [{"id": m["id"], "name": m["name"], "also": [m["title"], Path(m["file"]).stem], "options": {s["key"]: [c["label"] for c in s["choices"]] for s in m["settings"]}} for m in state["models"]]
+    rows = [{"id": m["id"], "name": m["name"], "also": m["also"], "options": {s["key"]: [c["label"] for c in s["choices"]] for s in m["settings"]}} for m in state["models"]]
     from .common import Problem
     try:
         model, chosen = find(rows, text)
@@ -67,7 +67,7 @@ def name_and_choices(line, text):
     return model["id"], chosen
 
 
-def show_getting(line, id_, file):
+def show_getting(line, id_, name, file):
     """Follows a download to its end. Ctrl+C leaves it running in the service."""
     try:
         while True:
@@ -77,7 +77,7 @@ def show_getting(line, id_, file):
                 model = next((model for model in state["models"] if model["file"] == file), None)
                 if model:
                     return print(f"\r\033[KReady. Apps call it {model['name']}.")
-                trouble = next((one["text"] for one in state["troubles"] if one["model"] == file), "It was cancelled.")
+                trouble = next((one["text"] for one in state["troubles"] if one.get("key") == file), "It was cancelled.")
                 raise SystemExit("\r\033[K" + trouble)
             if one["error"]:
                 raise SystemExit("\r\033[K" + one["error"])
@@ -93,7 +93,7 @@ def show_getting(line, id_, file):
             print("\r\033[K" + ", ".join(parts or ["checking"]), end="", flush=True)
             time.sleep(1)
     except KeyboardInterrupt:
-        print("\nIt goes on without this terminal. To cancel it: kite remove NAME")
+        print("\nIt goes on without this terminal. To cancel it: kite remove " + name)
 
 
 def window(arguments):
@@ -171,14 +171,21 @@ def main(arguments):
             print(found["engine"])
         if len(found["sizes"]) > 1:
             print(f"Another size: add --size=NUMBER{'' if '--all' in rest else ', or --all to see them all'}")
-        one = line.ask(do="get", repo=found["repo"], size=index)
-        show_getting(line, one["id"], one["file"])
+        one = line.ask(do="get", repo=found["repo"], size=index, file=found["sizes"][index]["file"])
+        show_getting(line, one["id"], one["name"], one["file"])
     elif what == "remove":
-        coming = next((one for one in line.ask(do="state")["getting"] if rest[0].lower() in (one["name"], one["title"].lower())), None)
-        if coming:
+        name = next((word for word in rest if not word.startswith("--")), "")
+        state = line.ask(do="state")
+        here = [one["file"] for one in state["models"] if name.lower() in (one["name"], one["title"].lower())]
+        coming = next((one for one in state["getting"] if name.lower() in (one["name"], one["title"].lower()) and one["file"] not in here), None)
+        if here and coming and "--here" not in rest and "--coming" not in rest:
+            raise SystemExit(f"{name} is on this PC, and another size of it is on its way. Add --here to delete the one that is here, or --coming to cancel the other.")
+        if "--coming" in rest and not coming:
+            raise SystemExit(f"{name} isn't on its way.")
+        if coming and "--here" not in rest:
             line.ask(do="cancel", getting=coming["id"])
             return print(f"{coming['title']} isn't coming any more.")
-        done = line.ask(do="remove", model=name_and_choices(line, rest[0])[0])
+        done = line.ask(do="remove", model=name_and_choices(line, name)[0])
         print(f"{done['title']} is removed. In ten seconds {done['freed']} is free. To keep it after all, open Kite and press Undo.")
     elif what == "set":
         line.ask(do="set", model=name_and_choices(line, rest[0])[0], key=rest[1], value=" ".join(rest[2:]))

@@ -7,6 +7,7 @@ import time
 import uuid
 
 from . import engines, hub
+from .addons import Git
 from .common import Problem, gb, read_json, where, write_json
 
 
@@ -125,10 +126,14 @@ class Desk:
         await self.manager.scan()        # what did arrive stays only when a model is whole
         self.manager.sweep(self.place(item) for item in one.items)
         self.manager.tidy()
-        if one.engine and not any(other.engine == one.engine for other in self.all.values()):
-            await asyncio.to_thread(engines.forget, self.manager.paths, self.manager.engine_by_key(one.engine))
+        if one.engine and not any(other.engine == one.engine for other in self.all.values()) and not self._making(one.engine):
+            engine = next((other for other in self.manager.kite.engines if other.key == one.engine), None)   # its add-on may be gone
+            await asyncio.to_thread(engines.forget, self.manager.paths, one.engine, engine and engine.source)
         self.save()
         self.manager.changed()
+
+    def _making(self, key):
+        return any(isinstance(mark, tuple) and mark[0] == key for mark in self.under_way)
 
     def place(self, item):
         return self.manager.paths.models / item["repo"] / item["name"]
@@ -146,20 +151,22 @@ class Desk:
             one.error, one.detail = (failed.text, failed.detail) if isinstance(failed, Problem) else (f"Something went wrong in Kite ({where(failed)}).", "")
             self.manager.notify(f"{one.title} couldn't be set up", one.error)
         elif not any(isinstance(result, BaseException) for result in results):
-            self.all.pop(one.id, None)
+            # Looked at first: at no moment is there neither the download nor the model.
             await self.manager.scan()
-            self._arrived(one)
+            if self.all.pop(one.id, None):       # not when it was cancelled just now
+                self._arrived(one)
         self.save()
         self.manager.changed()
 
     def _arrived(self, one):
         """Its real name comes from the file, so it is only known now."""
         model = next((model for model in self.manager.library.models if str(model.path) == one.file), None)
+        self.manager.troubles.pop(one.file, None)
         if model or not one.items:
             self.manager.notify(f"{one.title} is ready", f"Apps can use it with the name {model.name if model else one.name}.")
         else:
             reason = next((text for file, text in self.manager.library.troubles if file == one.file), "It isn't a model Kite can run.")
-            self.manager.troubles[one.file] = {"title": f"{one.title} can't be used", "text": f"{reason} The file is {one.file}", "actions": []}
+            self.manager.troubles[one.file] = {"model": "", "title": f"{one.title} can't be used", "text": f"{reason} The file is {one.file}", "actions": []}
             self.manager.notify(f"{one.title} can't be used", reason)
 
     async def _files(self, one):
@@ -227,8 +234,11 @@ class Desk:
             await asyncio.sleep(0.3)
             if engines.installed(self.manager.paths, engine, version):
                 return
-        self.under_way.add(mark)
+        alone = not self._making(key)
+        self.under_way.add(mark)                 # before anything that waits
         try:
+            if alone and isinstance(engine.source, Git):     # what an older add-on wanted
+                await asyncio.to_thread(engines.forget, self.manager.paths, key, but=version)
             await engines.install(self.manager.paths, engine, stop, tell, version)
         finally:
             self.under_way.discard(mark)
@@ -266,6 +276,8 @@ def look(text, suggestions, room):
             found = suggested(one, room)
             if wanted and (file or ":" in text.split("/")[-1]):
                 at = next((i for i, size in enumerate(found["sizes"]) if wanted.lower().rsplit("/", 1)[-1] in size["file"].lower()), None)
+                if at is None and repo == one.repo:
+                    break                        # its maker may have more sizes than are suggested
                 found |= {"missing": wanted} if at is None else {"best": at}
             return found
     if not repo:
