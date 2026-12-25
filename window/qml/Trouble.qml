@@ -21,7 +21,7 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             Words { Layout.fillWidth: true; text: card.trouble.title ?? ""; weight: 600; font.pixelSize: 15; wrapMode: Text.Wrap }
-            Btn { visible: (card.trouble.actions ?? []).length > 0; Layout.margins: -8; kind: "quiet"; mark: "close"; hint: "Hide this"; onClicked: kite.ask({ "do": "dismiss", "trouble": card.trouble.model }) }
+            Btn { visible: !!card.trouble.key; Layout.margins: -8; kind: "quiet"; mark: "close"; hint: "Hide this"; onClicked: kite.ask({ "do": "dismiss", "trouble": card.trouble.key }) }
         }
         Words { Layout.fillWidth: true; text: card.trouble.text ?? ""; wrapMode: Text.Wrap; color: Look.soft; lineHeight: 1.15 }
         Flow {

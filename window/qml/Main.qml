@@ -14,6 +14,7 @@ T.ApplicationWindow {
 
     property string open: ""      // what the user chose to see
     property string awaited: ""   // the file of a model on its way, to show once it is here
+    property string kept: ""      // the model in view after the download to follow went away
     property real scrolled: 0
     property string said: ""
     readonly property var models: kite.state.models ?? []
@@ -34,6 +35,8 @@ T.ApplicationWindow {
             const here = models.find(one => one.file === awaited);
             if (here)
                 return here.id;
+            if (models.some(one => one.id === kept))
+                return kept;
         } else if (models.some(one => one.id === open)) {
             return open;
         }
@@ -44,9 +47,15 @@ T.ApplicationWindow {
     onShownChanged: { flick.contentY = 0; menu.close(); Qt.callLater(hold); }
 
     // A model stays in view, also when it leaves the card and another is in use.
-    function hold(): void { if (kind === "model" && open !== shown && !open.startsWith("getting:")) open = shown; }
-    function show_(what: string): void { menu.close(); open = what; if (what.startsWith("getting:")) awaited = getting_(what.slice(8)).file ?? ""; }
-    function follow(id: string, file: string): void { awaited = file; open = "getting:" + id; }
+    // While a download is followed, `open` has to go on naming it.
+    function hold(): void {
+        if (kind === "model" && open.startsWith("getting:"))
+            kept = shown;
+        else if (kind === "model" && open !== shown)
+            open = shown;
+    }
+    function show_(what: string): void { menu.close(); open = what; if (what.startsWith("getting:")) { kept = ""; awaited = getting_(what.slice(8)).file ?? ""; } }
+    function follow(id: string, file: string): void { kept = ""; awaited = file; open = "getting:" + id; }
     function say(text: string): void { said = text; quiet.restart(); }
     // Problems with a card of their own are "shown"; the rest is said at the foot.
     function ask(wish: var, done: var): void {
@@ -210,7 +219,8 @@ T.ApplicationWindow {
                     }
                 }
                 ColumnLayout {
-                    visible: content.wide && (win.kind === "model" || win.kind === "getting")
+                    // A second size gets a name of its own once it is here; the first one's would lead to the wrong model.
+                    visible: content.wide && (win.kind === "model" || win.kind === "getting" && !win.models.some(one => one.name === win.getting_(win.shown.slice(8)).name))
                     Layout.preferredWidth: 400
                     Layout.maximumWidth: 400
                     Layout.alignment: Qt.AlignTop

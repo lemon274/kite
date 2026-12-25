@@ -85,6 +85,11 @@ class Window : public QObject {
         });
         return found;
     }
+    bool says(const QString &text) {
+        bool found = false;
+        each(window->contentItem(), [&](QQuickItem *item) { found = found || item->property("text").toString() == text; });
+        return found;
+    }
     void click(const QString &text) {
         QQuickItem *button = find(text);
         QVERIFY2(button, qPrintable(text));
@@ -183,6 +188,59 @@ private slots:
         next["models"] = models;
         kite->show(next);
         QCOMPARE(shown(), "new");
+    }
+
+    void aCancelledDownloadLeavesTheModelInView() {
+        open("second", 1080, 820);                      // g is on the card, d isn't
+        window->setProperty("open", "add");
+        kite->value = {{"id", "x"}, {"file", "/m/new.gguf"}};
+        QMetaObject::invokeMethod(window, "follow", Q_ARG(QString, "x"), Q_ARG(QString, "/m/new.gguf"));
+        QTest::qWait(30);                               // the service tells of it a moment later
+        QVariantMap next = state("second");
+        next["getting"] = QVariantList{QVariantMap{{"id", "x"}, {"name", "new"}, {"title", "New"}, {"file", "/m/new.gguf"}, {"done", 5}, {"total", 10}, {"what", "getting"}, {"error", ""}}};
+        kite->show(next);
+        QCOMPARE(shown(), "getting:x");
+        kite->show(state("second"));                    // cancelled
+        QCOMPARE(shown(), "g");
+        kite->show(state("ready"));                     // now d is in use, and g isn't
+        QCOMPARE(shown(), "g");
+    }
+
+    void aSecondSizeShowsNoNameToConnectWith() {
+        for (const QString &name : {QString("other"), QString("dory-2.0")}) {
+            open("ready", 1920, 900);
+            QVariantMap next = state("ready");
+            next["getting"] = QVariantList{QVariantMap{{"id", "x"}, {"name", name}, {"title", "New"}, {"file", "/m/new.gguf"}, {"done", 5}, {"total", 10}, {"what", "getting"}, {"error", ""}}};
+            kite->show(next);
+            window->setProperty("open", "getting:x");
+            QTest::qWait(30);
+            QCOMPARE(says("Connect an app"), name == "other");
+            if (name == "other")
+                cleanup();
+        }
+    }
+
+    void aTroubleWithNoModelIsOnEveryPage() {
+        open("ready", 1080, 1600);
+        const QVariantMap trouble = state("ready")["troubles"].toList()[0].toMap();
+        for (const char *page : {"add", "settings", "g", "d"}) {
+            window->setProperty("open", page);
+            QTest::qWait(30);
+            QVERIFY2(says(trouble["title"].toString()), page);
+        }
+        QQuickItem *hide = nullptr;
+        each(window->contentItem(), [&](QQuickItem *item) { if (item->property("hint").toString() == "Hide this") hide = item; });
+        QVERIFY(hide);
+        QTest::mouseClick(window, Qt::LeftButton, {}, hide->mapToScene(QPointF(hide->width() / 2, hide->height() / 2)).toPoint());
+        QCOMPARE(kite->asked.last()["trouble"], trouble["key"]);
+    }
+
+    void theFileThatIsShownIsAskedFor() {
+        open("empty", 1080, 820);
+        kite->value = {{"repo", "a/b"}, {"title", "B"}, {"by", "a"}, {"best", 1}, {"sizes", QVariantList{QVariantMap{{"title", "Big"}, {"note", ""}, {"text", "9 GB"}, {"file", "big.gguf"}, {"main", true}}, QVariantMap{{"title", "Small"}, {"note", ""}, {"text", "4 GB"}, {"file", "small.gguf"}, {"main", true}}}}};
+        click("Get it");
+        QCOMPARE(kite->asked.last()["do"].toString(), "get");
+        QCOMPARE(kite->asked.last()["file"].toString(), "small.gguf");
     }
 
     void theKeyboardTakesThePageAlong() {
