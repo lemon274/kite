@@ -51,6 +51,7 @@ class Manager:
         self.door_state, self.port_trouble, self.asleep, self.ending = "", "", False, False
         self.measured, self.sleep_guard, self.warned = {}, None, 0.0
         self.sandbox_trouble, self.idle = "", set()
+        self.reading, self.reads = None, asyncio.Lock()
 
     # -------------------------------------------------------------- starting
 
@@ -92,7 +93,16 @@ class Manager:
         self.changed()
 
     async def reload_addons(self):
-        self.kite, self.report = await asyncio.to_thread(addons.load, self.paths, self.paths.run / "loading-addon")
+        async with self.reads:
+            if self.reading and not self.reading.done():
+                # Two at once would each take the file the other is at for one that
+                # stopped Kite. One that still isn't done after this has a file that hangs.
+                await asyncio.wait([self.reading], timeout=10)
+            reading = self.reading = asyncio.create_task(asyncio.to_thread(addons.load, self.paths, self.paths.run / "loading-addon"))
+        found = await reading
+        if reading is not self.reading:
+            return               # a later one has read newer files
+        self.kite, self.report = found
         await self.scan()
         self.close_door()    # a new one starts with the new add-ons
 
@@ -417,7 +427,7 @@ class Manager:
         self.troubles.pop("card", None)
         while True:      # a setting may be changed while others make way
             before = labels
-            await self._make_room(model, need, anyway, by_user, still)
+            await self._make_room(model, chosen, need, anyway, by_user, still)
             still()
             settings, labels, flags, need = self.plan(model, chosen)
             if labels == before:
@@ -441,7 +451,7 @@ class Manager:
                 raise Problem(f"Loading {model.title} was stopped.") from None
             if not isinstance(problem, Problem):
                 problem = Problem(f"The add-on with its engine has a mistake: {told(problem)}")
-            self.troubles[model.id] = {"title": f"{model.title} didn't load", "text": problem.text, "detail": problem.detail, "actions": [{"do": "load", "model": model.id, "label": "Try again"}]}
+            self.troubles[model.id] = {"title": f"{model.title} didn't load", "text": problem.text, "detail": problem.detail, "actions": [{"do": "load", "model": model.id, "chosen": dict(chosen), "label": "Try again"}]}
             self.crashes.setdefault(model.id, []).append(time.monotonic())
             self.changed()
             raise Shown(f"{model.title} didn't load. {problem.text}") from None
@@ -456,7 +466,7 @@ class Manager:
         self.changed()
         return one
 
-    async def _make_room(self, model, need, anyway, by_user, still):
+    async def _make_room(self, model, chosen, need, anyway, by_user, still):
         """The same model with other settings leaves, Kite's own idle models make
         way, and other programs only when the user says so."""
         async def switch():
@@ -504,6 +514,8 @@ class Manager:
             text = f"{title} is using {gb(other[1])}. {model.title} needs {gb(need['total'])}, and {gb(room(self.running.values()))} is left for it."
             actions = [{"do": "load", "model": model.id, "free": True, "label": f"Unload {title}'s model and load {model.title}"}] if free else [{"do": "load", "model": model.id, "label": "Try again"}]
             actions.append({"do": "load", "model": model.id, "anyway": True, "label": "Load it anyway, slower"})
+            for action in actions:
+                action["chosen"] = dict(chosen)      # what was asked for, which may not be what is saved
             self.troubles["card"] = {"title": f"{title} has the card", "text": text, "actions": actions, "always": bool(free)}
             self.changed()
             if not by_user and time.monotonic() - self.warned > 600:
@@ -646,6 +658,8 @@ class Manager:
             raise Problem(f"{model.title} has no such setting.", 404)
         self.settings["models"].setdefault(model.id, {})[key] = label
         self.save()
+        if (card := self.troubles.get("card")) and card["actions"][0]["model"] == model.id:
+            self.troubles.pop("card")        # it was about the settings before
         self.changed()
         if one.args and any(run.model.id == model.id and run.chosen.get(key) != label for run in self.running.values()):
             # The saved choices themselves, not a copy: what is changed during the wait counts too.
@@ -720,7 +734,11 @@ class Manager:
             self.undo_remove(id_)
 
     async def _delete(self, model):
+        if entry := self.removed.get(model.id):
+            entry["gone"] = True             # too late to undo
+            self.changed()
         self.library.models = [other for other in self.library.models if other.id != model.id]
+        sizes = {Path(file): Path(file).stat().st_size for file in model.files if Path(file).exists()}
         folder = Path(model.path).parent
         for file in model.files:
             Path(file).unlink(missing_ok=True)
@@ -728,11 +746,22 @@ class Manager:
             self.sweep([model.pictures])
         if not any("mmproj" not in file.name for file in folder.glob("*.gguf")):
             self.sweep(folder.glob("*mmproj*.gguf"))
-        # What is still coming for it, such as its engine, isn't wanted any more either.
-        gone, last = set(map(Path, model.files)), not any(other.kind == model.kind for other in self.library.models)
+        # What is still coming for it, such as its engine, isn't wanted any more
+        # either. A new copy of a damaged file is, and so is an engine others need.
         for one in list(self.desk.all.values()):
-            if gone & {self.desk.place(item) for item in one.items} or (last and not one.items and one.name == model.name):
-                await self.desk.cancel(one)
+            if one.items and not any(sizes.get(self.desk.place(item)) == item["size"] for item in one.items) or not one.items and one.name != model.name:
+                continue
+            other = next((other for other in self.models() if self._runs_on(other, one.engine)), None) if one.engine else None
+            if other and not one.items:
+                one.name, one.title = other.name, other.title
+                self.desk.save()
+                continue
+            if other and not one.paused and not one.error:
+                try:
+                    await self.get_engine(other)
+                except Problem:
+                    pass                         # its page offers to get it
+            await self.desk.cancel(one)
         self.settings["models"].pop(model.id, None)
         for facts in self.facts.values():
             facts.pop(model.id, None)
@@ -743,6 +772,12 @@ class Manager:
         self.removed.pop(model.id, None)
         self.tell_door()
         self.changed()
+
+    def _runs_on(self, model, key):
+        try:
+            return self.engine_for(model.kind).key == key
+        except Problem:
+            return False
 
     def sweep(self, files):
         """Deletes those of Kite's own files that no model and no download needs."""
@@ -912,7 +947,7 @@ class Manager:
             "card": {"name": self.card.name.replace("NVIDIA ", "").replace("GeForce ", ""), "total": self.card.total, "free": self.card.free, "ours": self._ours(),
                      "others": [{"name": name, "used": used} for name, used in self._others()]},
             "models": models,
-            "removed": [{"id": id_, "title": entry["model"].title} for id_, entry in self.removed.items()],
+            "removed": [{"id": id_, "title": entry["model"].title} for id_, entry in self.removed.items() if "gone" not in entry],
             "getting": [one.show() for one in self.desk.all.values() if one.items],
             "suggestions": [self._suggestion(one) for one in self.kite.suggestions],
             "troubles": self._troubles(),

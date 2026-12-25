@@ -233,7 +233,9 @@ class Looking(unittest.TestCase):
     """What a link or a name leads to, with Hugging Face's answers made up."""
 
     def setUp(self):
-        self.kite, _ = addons.load(Paths(tempfile.mkdtemp()))
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.kite, _ = addons.load(Paths(folder.name))
         self.answers = {}
         real = hub.get_json
         hub.get_json = lambda url, seconds=30: next(answer for part, answer in self.answers.items() if part in url)

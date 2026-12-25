@@ -135,11 +135,13 @@ private slots:
     void nothingRunsOutOfTheWindow() {
         QFETCH(QString, name);
         QFETCH(QString, page);
-        open(name, 1080, 820);
+        open(name, 1080, 4000);                         // so that More can be reached
         if (!page.isEmpty())
             window->setProperty("open", page);
-        if (find("More"))
+        if (find("More")) {
             click("More");
+            QVERIFY(find("Less"));
+        }
         for (int width : {1080, 760, 420, 640, 1500, 1920, 515}) {   // wide to narrow is the way it broke
             resize(width, 700);
             QCOMPARE(outside(), QStringList());
@@ -241,6 +243,67 @@ private slots:
         click("Get it");
         QCOMPARE(kite->asked.last()["do"].toString(), "get");
         QCOMPARE(kite->asked.last()["file"].toString(), "small.gguf");
+    }
+
+    void theModelItselfDoesNotHideItsName() {
+        QVariantMap next = state("ready");              // its file is here, its engine isn't yet
+        const QVariantMap here = next["models"].toList()[0].toMap();
+        next["getting"] = QVariantList{QVariantMap{{"id", "x"}, {"name", here["name"]}, {"title", "New"}, {"file", here["file"]}, {"done", 10}, {"total", 10}, {"what", "here"}, {"error", ""}}};
+        open("ready", 1080, 900);
+        kite->show(next);
+        window->setProperty("open", "getting:x");
+        for (int width : {1080, 1920}) {
+            resize(width, 900);
+            QVERIFY(says("Connect an app"));
+        }
+    }
+
+    void everyChoiceCanBeSeen() {
+        open("long", 1080, 4000);
+        click("More");
+        const QVariantList settings = state("long")["models"].toList()[0].toMap()["settings"].toList();
+        for (int width : {1080, 760, 420, 380, 640, 1920}) {
+            resize(width, 4000);
+            for (const QVariant &setting : settings) {
+                const QVariantList choices = setting.toMap()["choices"].toList();
+                int seen = 0;
+                each(window->contentItem(), [&](QQuickItem *item) {
+                    if (!item->inherits("QQuickAbstractButton") || !item->property("wide").isValid())
+                        return;
+                    const QRectF at = item->mapRectToItem(item->parentItem()->parentItem(), QRectF(0, 0, item->width(), item->height()));
+                    const bool inside = at.left() >= 0 && at.right() <= item->parentItem()->parentItem()->width() + 0.5 && at.bottom() <= item->parentItem()->parentItem()->height() + 0.5;
+                    for (const QVariant &one : choices)
+                        if (one.toMap()["label"] == item->property("text") && item->width() >= 18 && item->height() >= 18 && inside)
+                            ++seen;
+                });
+                QVERIFY2(seen >= choices.size(), qPrintable(QString("%1 at %2: %3 of %4").arg(setting.toMap()["title"].toString()).arg(width).arg(seen).arg(choices.size())));
+            }
+        }
+    }
+
+    void aLongTitleStaysInTheWindow() {
+        open("empty", 1080, 820);
+        kite->value = {{"repo", "a/b"}, {"title", "Someone Example 4.5 8X3B MOE Extended Instruct experimental preview 18.4B"}, {"by", "someone"}, {"best", 0}, {"sizes", QVariantList{QVariantMap{{"title", "Q8_0"}, {"note", ""}, {"text", "18.2 GB"}, {"file", "big.gguf"}, {"main", true}}}}};
+        QVariantMap next = state("empty");
+        QVariantList suggestions = next["suggestions"].toList();
+        QVariantMap first = suggestions[0].toMap();
+        first["title"] = kite->value["title"];
+        suggestions[0] = first;
+        next["suggestions"] = suggestions;
+        kite->show(next);
+        click("Other sizes");
+        QVERIFY(says("18.2 GB"));
+        for (int width : {1080, 760, 420, 380}) {
+            resize(width, 820);
+            QCOMPARE(outside(), QStringList());
+        }
+    }
+
+    void whatTheModelRunsWithIsSaid() {
+        open("own", 1080, 1600);
+        QVERIFY(says("On the card now: Loops 1. What is chosen here counts from the next load."));
+        kite->show(state("ready"));
+        QVERIFY(!says("On the card now: Loops 1. What is chosen here counts from the next load."));
     }
 
     void theKeyboardTakesThePageAlong() {

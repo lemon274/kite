@@ -88,5 +88,5 @@ ColumnLayout {
         }
     }
     // A second size gets a name of its own, which is only known when it is here.
-    Connect { visible: !page.wide && !win.models.some(one => one.name === page.one.name); name: page.one.name ?? "" }
+    Connect { visible: !page.wide && !win.models.some(one => one.name === page.one.name && one.file !== page.one.file); name: page.one.name ?? "" }
 }

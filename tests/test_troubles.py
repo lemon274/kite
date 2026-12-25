@@ -218,6 +218,36 @@ class AtOnce(World):
         self.card.total = 0           # a card that tells nothing
         self.assertEqual(((await self.chat("dory-2.0@1"))[0], self.names()), (200, ["dory-2.0"]))
 
+    async def test_the_buttons_for_a_setting_that_does_not_fit(self):
+        control, dory = Control(self.kite), self.kite.model("dory-2.0")
+        await control.do({"do": "set", "model": dory.id, "key": "loops", "value": "1"})
+        await self.chat("dory-2.0")
+        room = self.kite.plan(dory, {"loops": "1"})[3]["total"]
+
+        async def loops():
+            return next(part for part in (await self.chat("dory-2.0"))[1]["flags"] if "num_loops" in part).split("num_loops=int:")[1][0]
+
+        def card():
+            return next((one for one in self.kite.state()["troubles"] if one["key"] == "card"), None)
+
+        self.card.others = [(os.getpid(), self.card.total - room - (100 << 20))]
+        with self.assertRaisesRegex(Problem, "graphics card is full"):
+            await control.do({"do": "set", "model": dory.id, "key": "loops", "value": "4"})
+        self.assertEqual((await loops(), self.kite._model(dory)["running"]["loops"]), ("1", "1"))
+        await control.do({"do": "set", "model": dory.id, "key": "loops", "value": "1"})     # never mind, then
+        self.assertIsNone(card())
+        with self.assertRaisesRegex(Problem, "graphics card is full"):
+            await control.do({"do": "set", "model": dory.id, "key": "loops", "value": "4"})
+        await control.do(card()["actions"][-1])
+        self.assertEqual((await loops(), card()), ("4", None))
+        # The same when it was an app that asked.
+        self.card.others = []
+        await control.do({"do": "set", "model": dory.id, "key": "loops", "value": "1"})
+        self.card.others = [(os.getpid(), self.card.total - room - (100 << 20))]
+        self.assertEqual((await self.chat("dory-2.0@3"))[0], 503)
+        await control.do(card()["actions"][-1])
+        self.assertEqual((await loops(), card(), self.names()), ("3", None, ["dory-2.0"]))
+
     async def test_another_program_lets_go_for_a_large_model(self):
         gguf(self.paths.models / "someone/Vast-90B-GGUF/Vast-90B-Q4_K_M.gguf", "llama", 20 * GB, block_count=4, embedding_length=256, context_length=131072, **{"attention.head_count": 4})
         await self.kite.scan()
@@ -303,9 +333,17 @@ ODD = {     # what is declared or given back is of the wrong kind
     "none": "def setup(kite):\n    kite.setting('r', 'R', [])\n",
     "listed": "def setup(kite):\n    kite.setting('jinja', 'Jinja', ['On', 'Off'], args=lambda v, m: ['--jinja'])\n",
     "number": "def setup(kite):\n    kite.setting('kv', 'KV', ['1', '2'], args=lambda v, m: {'--override-kv': 5})\n",
-    "context": "def setup(kite):\n    kite.setting('context', 'Context', ['4096', '8192'], args=lambda v, m: {'--ctx-size': v})\n",
+    "context": "def setup(kite):\n    kite.setting('context', 'Context', ['little', 'much'], args=lambda v, m: {'--ctx-size': v})\n",
+    "options": "def setup(kite):\n    kite.setting('cool', 'Cool', ['x'], request={'temperature': 0.2})\n",
+    "hook": "def setup(kite):\n    kite.on_request({'temperature': 0.2})\n",
+    "named": "def setup(kite):\n    kite.setting('named', 'Named', ['x'], names=lambda model: True)\n",
+    "stems": "def setup(kite):\n    kite.suggest('x', 'X', repo='a/b', sizes=[('Best', 'X-1-Q8_0.gguf', 8, None)], stems=None, extra=None, about=None)\n",
+    "short": "def setup(kite):\n    kite.setting('lock', 'Lock', {'On': True, 'Off': False}, args=lambda on, m: on and {'--mlock': True})\n    kite.flags(None, lambda m, chosen: m.fact('expert_count', 0) and {'--x': 1})\n    kite.flags(None, lambda m, chosen: [])\n",
+    "sums": "def setup(kite):\n    kite.setting('batch', 'Batch', ['256', '512'], args=lambda v, m: {'--ubatch-size': v})\n    kite.flags(['llama'], lambda m, chosen: {'--ctx-size': 65536 / 2 + 0.0})\n",
+    "dotted": "from kite.addons import Git\ndef setup(kite):\n    kite.engine('nova-1.5', 'Nova', Git('https://example.com/x.git', '%s'), kinds=['nova'])\n" % ("0123456789" * 4),
+    "slash": "from kite.addons import Git\ndef setup(kite):\n    kite.engine('../nova', 'Nova', Git('https://example.com/x.git', '%s'), kinds=['nova'])\n" % ("0123456789" * 4),
     "maker": "def setup(kite):\n    kite.flags(None, lambda model, chosen: '--x')\n",
-    "path": "import pathlib\ndef setup(kite):\n    kite.setting('path', 'Path', ['x'], help=pathlib.Path('/x'), notes={'x': 3}, table=[['a', 1]])\n",
+    "path": "import pathlib\ndef setup(kite):\n    kite.setting('path', 'Path', ['x'], help=pathlib.Path('/x'), notes={'x': None}, table=[['a', 1]])\n",
     "single": "def setup(kite):\n    kite.setting('single', 'Single', ['x'], models='llama')\n    kite.neighbour('x.service', 'X', 'x-control unload')\n",
 }
 
@@ -319,12 +357,17 @@ class Odd(World):
             self.assertEqual((await self.chat(name))[0], 200, name)
         state = json.loads(json.dumps(self.kite.state()))
         errors = {row["name"]: row["error"] for row in state["addons"]}
-        self.assertEqual({name for name, error in errors.items() if error}, set(ODD) - {"keys", "path", "single"})
+        self.assertEqual({name for name, error in errors.items() if error}, set(ODD) - {"keys", "path", "single", "named", "stems", "short", "sums", "dotted"})
         settings = {one["name"]: {row["key"]: row for row in one["settings"]} for one in state["models"]}
         self.assertEqual([one["label"] for one in settings["dory-2.0"]["n"]["choices"]], ["8", "16"])
         self.assertIn("loops", settings["dory-2.0"])
         self.assertIn("context", settings["tiny-thinker-1b"])       # Kite's own, in place of the wrong one
-        self.assertEqual(settings["tiny-thinker-1b"]["path"]["table"], [["a", "1"]])
+        self.assertEqual((settings["tiny-thinker-1b"]["path"]["table"], settings["tiny-thinker-1b"]["path"]["choices"][0]["note"]), ([["a", "1"]], ""))
+        flags = (await self.chat("tiny-thinker-1b"))[1]["flags"]
+        self.assertEqual([flags[flags.index(name) + 1] for name in ("--ubatch-size", "--ctx-size")], ["256", "32768"])
+        self.assertIn("--mlock", flags)
+        self.assertEqual(state["suggestions"][-1]["about"], "")
+        self.assertEqual(self.kite.engine_for("nova").key, "nova-1.5")
         self.assertEqual(("single" in settings["tiny-thinker-1b"], "single" in settings["dory-2.0"]), (True, False))
         self.assertEqual([one.error for one in self.kite.desk.all.values()], [])
         self.assertEqual(self.kite.kite.neighbours[-1][2], ["x-control", "unload"])
@@ -363,6 +406,49 @@ class Stuck(World):
             os.utime(own / f"{name}.py", (later, later))
         self.assertEqual(await start(), ("[] ['llama']", 0))
         self.assertFalse(guard.exists())
+
+
+class Reading(World):
+    addons = {name: f"import time\ntime.sleep(0.3)\ndef setup(kite): kite.setting('{name}', 'X', ['old'])\n" for name in ("one", "two")}
+
+    async def test_reading_again_while_it_is_read(self):
+        for gap in (0.1, 0.35, 0.45):
+            first = asyncio.create_task(self.kite.reload_addons())
+            await asyncio.sleep(gap)
+            await asyncio.gather(first, self.kite.reload_addons(), self.kite.reload_addons())
+            self.assertEqual({row["name"]: row["error"] for row in self.kite.report if row["own"]}, {"one": "", "two": ""}, gap)
+
+    async def test_the_newest_reading_counts(self):
+        real, begun = addons.load, []
+
+        def load(*about):                        # the first one takes long
+            begun.append(1)
+            found = real(*about)
+            time.sleep(1.5 if len(begun) == 1 else 0)
+            return found
+
+        addons.load = load
+        self.addCleanup(setattr, addons, "load", real)
+        real_wait, asyncio.wait = asyncio.wait, lambda tasks, timeout=None: real_wait(tasks, timeout=0.1 if timeout == 10 else timeout)
+        self.addCleanup(setattr, asyncio, "wait", real_wait)
+        first = asyncio.create_task(self.kite.reload_addons())
+        await asyncio.sleep(0.8)
+        (self.paths.own_addons / "one.py").write_text("def setup(kite): kite.setting('one', 'X', ['new'])\n")
+        await self.kite.reload_addons()
+        await first
+        self.assertEqual([one.default for one in self.kite.kite.settings if one.key == "one"], ["new"])
+
+    async def test_an_old_file_put_back_counts_as_changed(self):
+        guard, file = self.paths.run / "loading-addon", self.paths.own_addons / "one.py"
+        file.rename(kept := file.with_suffix(".old"))
+        file.write_text("import os; os._exit(7)\n")
+        guard.write_text("one")
+        await self.kite.reload_addons()
+        self.assertTrue(next(row["stuck"] for row in self.kite.report if row["name"] == "one"))
+        await asyncio.sleep(0.05)                # the disk's clock isn't finer than a few milliseconds
+        kept.rename(file)
+        await self.kite.reload_addons()
+        self.assertEqual([row["error"] for row in self.kite.report if row["own"]], ["", ""])
 
 
 class WithoutEngine(World):
@@ -566,6 +652,53 @@ class Getting(World):
         await self.kite._delete(self.kite.model("y-1b"))
         self.assertEqual((desk.all, self.told), ({}, []))
 
+    async def test_an_engine_that_others_need_goes_on(self):
+        self.without_dorys_engine()
+        desk = self.kite.desk
+        gguf(self.paths.models / "a/Y-1B-GGUF/Y-1B-Q8_0.gguf", "dory2", 6000)
+        one = desk.add("x-1b", "X 1B", [self.item("a/X-1B-GGUF", "X-1B-Q8_0.gguf", "dory2")], "dory")
+        await self.until(lambda: one.what == "here" and one.step == "building")
+        await self.kite.scan()
+        await self.kite._delete(self.kite.model("x-1b"))
+        self.assertEqual([other.name for other in desk.all.values()], ["y-1b"])
+        # The same when only the engine was still coming, for the one that is removed.
+        gguf(self.paths.models / "a/Z-1B-GGUF/Z-1B-Q8_0.gguf", "dory2", 6000)
+        await self.kite.scan()
+        await self.kite._delete(self.kite.model("y-1b"))
+        self.assertEqual([other.name for other in desk.all.values()], ["z-1b"])
+        self.going.set()
+        await self.done()
+        self.assertEqual(self.told, [("Z 1B is ready", "Apps can use it with the name z-1b.")])
+
+    async def test_a_new_copy_of_a_damaged_file_goes_on(self):
+        item = self.item("a/New-3B-GGUF", "New-3B-Q8_0.gguf", slow=0.7)
+        gguf(self.kite.desk.place(item), "llama", 3000, block_count=2, context_length=8192)
+        await self.kite.scan()
+        self.kite.desk.add("new-3b", "New 3B", [item], None)
+        await asyncio.sleep(0.2)
+        await self.kite._delete(self.kite.model("new-3b"))
+        await self.done()
+        self.assertEqual((self.told[-1][0], self.kite.model("new-3b").bytes), ("New 3B is ready", 6000))
+
+    async def test_no_undo_once_the_file_is_gone(self):
+        self.without_dorys_engine()
+        one = self.kite.desk.add("x-1b", "X 1B", [self.item("a/X-1B-GGUF", "X-1B-Q8_0.gguf", "dory2")], "dory")
+        await self.until(lambda: one.what == "here")
+        await self.kite.scan()
+        model, real = self.kite.model("x-1b"), self.kite.desk.cancel
+
+        async def cancel(one):
+            await asyncio.sleep(0.3)
+            await real(one)
+
+        self.kite.desk.cancel = cancel
+        await self.kite.remove(model)
+        self.assertEqual(len(self.kite.state()["removed"]), 1)
+        deleting = asyncio.create_task(self.kite._delete(model))
+        await asyncio.sleep(0.1)
+        self.assertEqual((model.path.exists(), self.kite.state()["removed"], [one["name"] for one in self.kite.state()["models"]]), (False, [], ["tiny-thinker-1b"]))
+        await deleting
+
     async def test_cancelling_sweeps_up_after_the_engine(self):
         self.without_dorys_engine()
         folder = self.paths.engines
@@ -606,7 +739,16 @@ class Getting(World):
         self.assertEqual((len(self.kite.desk.all), self.kite.removed), (1, {}))
         self.assertIn("isn't coming any more", await kite("remove", "new-3b", "--coming"))
         self.assertEqual((self.kite.desk.all, self.kite.model("new-3b").size), ({}, "Q8_0"))
-        self.assertIn("is removed", await kite("remove", "new-3b:q8_0"))
+        third = self.item("a/New-3B-GGUF", "New-3B-Q5_K_M.gguf", slow=6)
+        Shop.slow["/a/New-3B-GGUF/New-3B-Q4_K_M.gguf"] = 20
+        for item in (second, third):
+            self.kite.desk.add("new-3b", "New 3B", [item], None)
+        said = await kite("remove", "new-3b", "--coming")
+        self.assertTrue("kite remove New-3B-Q4_K_M" in said and "kite remove New-3B-Q5_K_M" in said, said)
+        self.assertIn("isn't coming any more", await kite("remove", "New-3B-Q5_K_M"))
+        self.assertEqual([one.items[0]["name"] for one in self.kite.desk.all.values()], ["New-3B-Q4_K_M.gguf"])
+        self.assertIn("is removed", await kite("remove", "new-3b:q8_0", "--here"))
+        self.assertEqual(len(self.kite.desk.all), 1)
 
     async def test_the_file_that_was_shown_is_the_one_that_comes(self):
         def found(names, **more):
@@ -741,6 +883,8 @@ class Names(World):
     async def test_a_long_name_outlives_the_other_size(self):
         """An app was set up with it. The one that keeps the plain name goes."""
         made = [gguf(self.paths.models / path, "llama", 5000) for path in ("x/Qwen3-14B-GGUF/Qwen3-14B-Q8_0.gguf", "x/Qwen3-14B-GGUF/Qwen3-14B-Q4_K_M.gguf", "y/Qwen3-14B-GGUF/Qwen3-14B-Q4_K_M.gguf", "z/Tiny-1B-GGUF/Tiny-1B-Q8_0.gguf")]
+        with open(made[2], "ab") as file:
+            file.write(b"0" * 100)               # a little larger, so it comes first in the list
         for i, file in enumerate(made):
             os.utime(file, (1000 + i, 1000 + i))
         await self.kite.scan()
@@ -754,6 +898,7 @@ class Names(World):
         await self.chat("tiny-1b")
         for name in ("qwen3-14b", "qwen3-14b:q4_k_m"):
             self.assertEqual((self.kite.model(name).path, await answers(name)), (made[1], "Qwen3-14B-Q4_K_M.gguf"))
+        self.assertEqual(self.kite.model("qwen3-14b:q4_k_m-y").path, made[2])
         await self.kite._delete(self.kite.model("qwen3-14b"))
         self.assertEqual(self.kite.model("qwen3-14b:q4_k_m-y").path, made[2])
         self.assertEqual((await self.chat("some-y"))[0], 200)

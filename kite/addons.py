@@ -10,6 +10,7 @@ import importlib.util
 import re
 import shlex
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -70,7 +71,7 @@ class Setting:
 
     @property
     def named(self):
-        return isinstance(self.models, (list, tuple, set))
+        return isinstance(self.models, (list, tuple, set, frozenset))
 
     def labels(self, model):
         found = [label for label, value in self.choices.items() if not self.offers or self.offers(value, model)]
@@ -111,12 +112,13 @@ class Kite:
     def engine(self, key, title, source, kinds=None, **more):
         if not isinstance(source, (Release, Git)):
             raise TypeError(f"{key}: its source has to be a Release or a Git")
-        if not re.fullmatch(r"[\w-]+", key):
-            raise ValueError(f"{key}: use only letters, digits and - for an engine's key")
+        if not re.fullmatch(r"\w[\w.-]*", key):
+            raise ValueError(f"{key}: use only letters, digits, dots and - for an engine's key")
         if isinstance(source, Git):
             source.commit, source.options = str(source.commit), texts(source.options)
         else:
             source.tag, source.files = str(source.tag), texts(source.files)
+        functions(key, command=more.get("command"))
         self._replace(self.engines, Engine(key, str(title), source, texts(kinds), **more))
 
     def setting(self, key, title, choices, default=None, **more):
@@ -127,31 +129,38 @@ class Kite:
         default = str(default) if default is not None else next(iter(choices))
         if default not in choices:
             raise ValueError(f"{key}: {default} isn't one of its choices")
+        functions(key, args=more.get("args"), request=more.get("request"), offers=more.get("offers"))
         if isinstance(more.get("models"), str):
             more["models"] = [more["models"]]
-        more["help"] = str(more.get("help") or "")
-        more["notes"] = {str(label): str(note) for label, note in dict(more.get("notes") or {}).items()}
-        more["table"] = [[str(cell) for cell in row] for row in more.get("table") or []]
+        if not isinstance(more.get("models"), (list, tuple, set, frozenset)):
+            functions(key, models=more.get("models"))
+        more["more"], more["names"] = bool(more.get("more")), bool(more.get("names"))
+        more["help"] = text(more.get("help"))
+        more["notes"] = {str(label): text(note) for label, note in dict(more.get("notes") or {}).items()}
+        more["table"] = [[text(cell) for cell in row] for row in more.get("table") or []]
         self.settings.append(Setting(str(key), str(title), choices, default, addon=self.addon, **more))
 
     def flags(self, kinds, make):
         """Options a kind of model always starts with: make(model, chosen) -> {"--option": value}."""
+        functions("flags", make=make)
         self.flag_makers.append((texts(kinds), make, self.addon))
 
     def memory(self, kinds, count):
         """The size of the chat on the card: count(model, chosen, tokens) -> bytes."""
+        functions("memory", count=count)
         self.memories.append((texts(kinds), count, self.addon))
 
     def on_request(self, look):
         """look(request) sees each request and may change request.body, also the model's name in it."""
+        functions("on_request", look=look)
         self.hooks.append(look)
 
     def suggest(self, name, title, sizes, repo, by="", about="", extra=(), kind="", stems=()):
         """A model on the first screen. Each size: what to call it, its file, how many bytes, and a note."""
-        sizes = [(str(size), str(file), int(count), str(note)) for size, file, count, note in sizes]
+        sizes = [(str(size), str(file), int(count), text(note)) for size, file, count, note in sizes]
         if not sizes or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
             raise ValueError(f"{name}: it needs a repo, as in owner/name, and at least one size")
-        self.suggestions.append(Suggestion(str(name), str(title), str(by), str(about), repo, sizes, texts(extra), str(kind), texts(stems)))
+        self.suggestions.append(Suggestion(str(name), str(title), text(by), text(about), repo, sizes, texts(extra or ()), text(kind), texts(stems or ())))
 
     def neighbour(self, unit, title, free=None):
         """Another program that uses the card, and the command that makes it let go."""
@@ -160,6 +169,16 @@ class Kite:
     @staticmethod
     def _replace(items, item):
         items[:] = [one for one in items if one.key != item.key] + [item]
+
+
+def functions(where, **given):
+    for name, one in given.items():
+        if one is not None and not callable(one):
+            raise TypeError(f"{where}: {name} has to be a function")
+
+
+def text(some):
+    return "" if some is None else str(some)
 
 
 def texts(some):
@@ -180,7 +199,8 @@ def load(paths, guard=None, without=()):
     stuck = set(without) & set(own_ones)
     if guard and guard.exists():
         since = guard.stat().st_mtime
-        stuck |= {name for name in guard.read_text().split("\n") if name in own_ones and own_ones[name].exists() and own_ones[name].stat().st_mtime <= since}
+        # ctime, since a file that is put back from a copy keeps its old mtime.
+        stuck |= {name for name in guard.read_text().split("\n") if name in own_ones and own_ones[name].exists() and own_ones[name].stat().st_ctime <= since}
 
     def mark(names):
         if guard and names:
@@ -243,15 +263,19 @@ def settings_for(kite, model, engine=None, known=None):
 
 def options(more):
     """What an add-on wants on the command line, once it is sure to be that."""
-    if more is None:
+    if not more:         # also what is left of `on and {...}`
         return {}
-    if not isinstance(more, dict) or not all(isinstance(name, str) for name in more):
+    if not isinstance(more, Mapping) or not all(isinstance(name, str) for name in more):
         raise TypeError('options have to look like {"--name": value}')
+    more = dict(more)
     for name, value in more.items():
         if value is None or value is False:
             continue
-        if name in ("--ctx-size", "--ubatch-size") and (value is True or not isinstance(value, int)):
-            raise TypeError(f"{name} has to be a whole number")
+        if name in ("--ctx-size", "--ubatch-size"):     # Kite reckons with these two
+            try:
+                more[name] = int(value)
+            except (TypeError, ValueError, OverflowError):
+                raise TypeError(f"{name} has to be a whole number") from None
         if name == "--override-kv" and not isinstance(value, str):
             raise TypeError(f"{name} has to be a text")
     return more

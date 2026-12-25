@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -67,7 +68,7 @@ def name_and_choices(line, text):
     return model["id"], chosen
 
 
-def show_getting(line, id_, name, file):
+def show_getting(line, id_, file):
     """Follows a download to its end. Ctrl+C leaves it running in the service."""
     try:
         while True:
@@ -93,7 +94,7 @@ def show_getting(line, id_, name, file):
             print("\r\033[K" + ", ".join(parts or ["checking"]), end="", flush=True)
             time.sleep(1)
     except KeyboardInterrupt:
-        print("\nIt goes on without this terminal. To cancel it: kite remove " + name)
+        print("\nIt goes on without this terminal. To cancel it: kite remove " + shlex.quote(Path(file).stem))
 
 
 def window(arguments):
@@ -172,19 +173,22 @@ def main(arguments):
         if len(found["sizes"]) > 1:
             print(f"Another size: add --size=NUMBER{'' if '--all' in rest else ', or --all to see them all'}")
         one = line.ask(do="get", repo=found["repo"], size=index, file=found["sizes"][index]["file"])
-        show_getting(line, one["id"], one["name"], one["file"])
+        show_getting(line, one["id"], one["file"])
     elif what == "remove":
         name = next((word for word in rest if not word.startswith("--")), "")
         state = line.ask(do="state")
-        here = [one["file"] for one in state["models"] if name.lower() in (one["name"], one["title"].lower())]
-        coming = next((one for one in state["getting"] if name.lower() in (one["name"], one["title"].lower()) and one["file"] not in here), None)
-        if here and coming and "--here" not in rest and "--coming" not in rest:
-            raise SystemExit(f"{name} is on this PC, and another size of it is on its way. Add --here to delete the one that is here, or --coming to cancel the other.")
-        if "--coming" in rest and not coming:
-            raise SystemExit(f"{name} isn't on its way.")
-        if coming and "--here" not in rest:
-            line.ask(do="cancel", getting=coming["id"])
-            return print(f"{coming['title']} isn't coming any more.")
+        here, coming = ([one for one in state[key] if name.lower() in (one["name"], one["title"].lower(), Path(one["file"]).stem.lower())] for key in ("models", "getting"))
+        coming = [one for one in coming if one["file"] not in [other["file"] for other in here]]
+        if "--here" not in rest:
+            if here and coming and "--coming" not in rest:
+                raise SystemExit(f"{name} is on this PC, and another size of it is on its way. Add --here to delete the one that is here, or --coming to cancel the other.")
+            if len(coming) > 1:
+                raise SystemExit("More than one of these is on its way. Cancel one with:\n" + "\n".join(f"  kite remove {shlex.quote(Path(one['file']).stem)}" for one in coming))
+            if "--coming" in rest and not coming:
+                raise SystemExit(f"{name} isn't on its way.")
+            if coming:
+                line.ask(do="cancel", getting=coming[0]["id"])
+                return print(f"{coming[0]['title']} isn't coming any more.")
         done = line.ask(do="remove", model=name_and_choices(line, name)[0])
         print(f"{done['title']} is removed. In ten seconds {done['freed']} is free. To keep it after all, open Kite and press Undo.")
     elif what == "set":

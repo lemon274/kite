@@ -220,7 +220,7 @@ T.ApplicationWindow {
                 }
                 ColumnLayout {
                     // A second size gets a name of its own once it is here; the first one's would lead to the wrong model.
-                    visible: content.wide && (win.kind === "model" || win.kind === "getting" && !win.models.some(one => one.name === win.getting_(win.shown.slice(8)).name))
+                    visible: content.wide && (win.kind === "model" || win.kind === "getting" && !win.models.some(one => one.name === win.getting_(win.shown.slice(8)).name && one.file !== win.getting_(win.shown.slice(8)).file))
                     Layout.preferredWidth: 400
                     Layout.maximumWidth: 400
                     Layout.alignment: Qt.AlignTop

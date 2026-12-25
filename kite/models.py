@@ -92,15 +92,20 @@ class Library:
             # apps use never comes to mean another file.
             # Each knows its longer names as well, also when it is the only one:
             # an app that was set up with one goes on when the others are removed.
+            longer = []
             for i, model in enumerate(sorted(same, key=lambda m: (m.path.stat().st_mtime_ns if m.path.exists() else 0, m.path.name))):
                 # The same size from two makers gets the maker's name as well, and then a number.
                 long = f"{name}:{(model.size or str(i + 1)).lower()}"
                 maker = f"{long}-{model.path.parent.parent.name.lower()}"
-                model.also += [long, maker]
+                longer.append((model, long, maker))
                 long = next(one for one in (long, maker, *(f"{long}-{n}" for n in range(2, 1000))) if one not in given)
                 given.add(long)
+                model.also.append(long)
                 if i:
                     model.name = long
+            for model, *names in longer:         # a name never means two of them
+                model.also += [one for one in names if one not in given]
+                given.update(names)
         self.troubles = troubles
         self.models = sorted(found, key=lambda model: (model.title.lower(), -model.bytes))
         return self.models

@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Templates as T
 
-// A few choices side by side, one of them taken.
+// A few choices side by side, one of them taken. Too many for the room go on more lines.
 Rectangle {
     id: choice
     property var options: [] // [{ label, note, value }]
@@ -11,6 +11,7 @@ Rectangle {
     signal picked(var value)
 
     readonly property int pad: natural(24) <= room ? 24 : natural(14) <= room ? 14 : 6
+    readonly property bool lines: natural(6) > room
     function natural(pad: int): real {
         let sum = 6;
         for (let i = 0; i < rows.count; ++i)
@@ -18,16 +19,17 @@ Rectangle {
         return sum;
     }
     implicitWidth: fill ? 0 : Math.min(room, row.implicitWidth + 6)   // filling, the layout decides; its own width would keep it from shrinking
-    implicitHeight: 38
+    implicitHeight: row.implicitHeight + 6
     radius: Look.tight
     color: Look.side
     border.width: 1
     border.color: Look.line
     Stable { id: stable; from: choice.options }
-    Row {
+    Flow {
         id: row
         x: 3
         y: 3
+        width: choice.lines ? choice.room - 6 : 100000   // never its own width, which follows from this
         spacing: 2
         Repeater {
             id: rows
@@ -38,7 +40,7 @@ Rectangle {
                 required property int index
                 readonly property real wide: words.implicitWidth
                 readonly property bool taken: modelData.value === choice.value
-                implicitWidth: words.implicitWidth + (choice.fill ? (choice.width - choice.natural(0)) / Math.max(1, rows.count) : choice.pad)
+                implicitWidth: choice.lines ? Math.min(choice.room - 6, wide + 16) : wide + (choice.fill ? (choice.width - choice.natural(0)) / Math.max(1, rows.count) : choice.pad)
                 implicitHeight: 32
                 focusPolicy: Qt.StrongFocus
                 text: modelData.label

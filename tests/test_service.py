@@ -286,6 +286,7 @@ class Trouble(World):
 
     async def test_the_door_comes_back(self):
         self.kite.door.kill()
+        await self.kite.door.wait()          # before that it may still take the connection along
         self.assertEqual((await self.chat("dory-2.0"))[0], 200)
 
     async def test_removing_and_undoing(self):

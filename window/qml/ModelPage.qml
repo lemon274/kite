@@ -173,7 +173,11 @@ ColumnLayout {
             lineHeight: 1.15
             color: page.model.short > 0 && !page.there ? Look.warn : Look.faint
             text: {
-                const m = page.model, need = m.need ?? {};
+                const m = page.model, need = m.need ?? {}, on = m.running ?? {};
+                // An app may have asked for other ones, or there was no room for the new ones.
+                const other = page.how === "ready" || page.how === "writing" ? (m.settings ?? []).filter(one => one.reloads && one.key in on && on[one.key] !== one.value) : [];
+                if (other.length)
+                    return "On the card now: " + other.map(one => one.title + " " + on[one.key]).join(", ") + ". What is chosen here counts from the next load.";
                 const all = "With these settings it needs " + Say.size(need.total ?? 0) + " of the card, " + Say.size(need.chat ?? 0) + " of that for the chat.";
                 if (m.short > 0 && !page.there)
                     return all + " That is " + Say.size(m.short) + " more than is free now, so part of it would run from normal memory and write slower.";
