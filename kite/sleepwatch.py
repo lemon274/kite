@@ -6,7 +6,7 @@ import subprocess
 
 class SleepGuard:
     def __init__(self, manager):
-        self.manager, self.lock, self.holds = manager, None, False
+        self.manager, self.lock, self.holds = manager, None, None    # not known yet
 
     async def _hold(self):
         """Linux waits for this for a few seconds before it sleeps."""
