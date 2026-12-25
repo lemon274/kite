@@ -41,9 +41,16 @@ gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 
 systemctl --user daemon-reload
 systemctl --user enable --quiet kite.service
+systemctl --user reset-failed kite.service 2>/dev/null || true
 systemctl --user restart kite.service
-for _ in $(seq 50); do
-  [ -S "${XDG_RUNTIME_DIR:-/run/user/$UID}/kite/control.sock" ] && break
-  sleep 0.1
+for _ in $(seq 60); do
+  # The service's own process must answer, not something left from before.
+  if systemctl --user is-active --quiet kite.service && "$to/bin/kite" list >/dev/null 2>&1; then
+    echo "Kite is installed. Open it from the app launcher, or type: kite"
+    exit
+  fi
+  sleep 0.3
 done
-echo "Kite is installed. Open it from the app launcher, or type: kite"
+echo "Kite is installed, but its service doesn't start. The reason:" >&2
+timeout 5 "$to/bin/kite" serve 2>&1 | tail -3 >&2 || true
+exit 1

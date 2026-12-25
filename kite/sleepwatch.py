@@ -37,7 +37,10 @@ class SleepGuard:
             async for line in watch.stdout:
                 if b"PrepareForSleep" in line:
                     if b"true" in line:
-                        await self.manager.before_sleep()
+                        try:         # Linux waits no longer than this either
+                            await asyncio.wait_for(self.manager.before_sleep(), 14)
+                        except asyncio.TimeoutError:
+                            pass
                         self._release()
                     else:
                         await self._hold()

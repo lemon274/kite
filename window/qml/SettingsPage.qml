@@ -11,6 +11,7 @@ ColumnLayout {
     property bool looking: false
     property string problem: ""
     spacing: 20
+    Connections { target: kite; function onStateChanged(): void { if (!kite.ready) page.looking = false; } }
     Title { text: "Settings" }
 
     Card {
@@ -44,11 +45,17 @@ ColumnLayout {
             }
         }
         Line {
+            visible: (page.settings.frees ?? []).length > 0
+            title: "Make room by itself"
+            note: "When an app asks for a model and the card is full, Kite has " + (page.settings.frees ?? []).join(" and ") + " unload its model."
+            Toggle { checked: page.settings.free_card ?? false; onToggled: win.ask({ "do": "change", "key": "free_card", "value": checked }) }
+        }
+        Line {
             title: "llama.cpp " + ((kite.state.engines ?? []).find(one => one.key === "llama")?.version || "")
             note: page.problem ? page.problem
                 : page.newer?.step ? "Getting " + page.newer.version + ", " + Say.size(page.newer.done) + " of " + Say.size(page.newer.size)
                 : page.newer?.version ? page.newer.version + " is newer, " + Say.size(page.newer.size) + "."
-                : page.newer?.was ? "Updated. It is used from the next load on."
+                : page.newer?.done ? "Updated. It is used from the next load on."
                 : page.newer ? "This is the newest." : "Runs the ordinary models. Newer ones can run models that came out since."
             Btn {
                 enabled: !page.looking && !page.newer?.step
@@ -59,7 +66,7 @@ ColumnLayout {
                     kite.ask({ "do": page.newer?.version ? "update" : "newer" }, (value, error) => { page.looking = false; page.problem = error; });
                 }
             }
-            Btn { visible: !!page.newer?.was; text: "Go back to " + (page.newer?.was ?? ""); onClicked: win.ask({ "do": "previous" }) }
+            Btn { visible: !!kite.state.previous; enabled: !page.newer?.step; text: "Go back to " + (kite.state.previous ?? ""); onClicked: win.ask({ "do": "previous" }) }
         }
         ColumnLayout {
             Layout.fillWidth: true
@@ -81,7 +88,11 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 8
                 Field { id: path; Layout.fillWidth: true; implicitHeight: 38; placeholderText: "Another folder, such as ~/gguf"; onAccepted: add.clicked() }
-                Btn { id: add; text: "Add"; enabled: path.text !== ""; onClicked: { win.ask({ "do": "change", "key": "folder_add", "value": path.text }); path.text = ""; } }
+                Btn { id: add; text: "Add"; enabled: path.text !== ""; onClicked: win.ask({ "do": "change", "key": "folder_add", "value": path.text }, () => path.text = "") }
+            }
+            Repeater {
+                model: page.settings.unreadable ?? []
+                Words { required property var modelData; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; font.pixelSize: 13; color: Look.warn; text: "Can't be used: " + modelData.file + "\n" + modelData.why }
             }
         }
     }

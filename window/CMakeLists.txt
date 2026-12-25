@@ -10,3 +10,11 @@ find_package(Qt6 REQUIRED COMPONENTS Gui Quick QuickControls2 Network DBus)
 qt_add_executable(kite-window main.cpp)
 target_compile_options(kite-window PRIVATE -Wall -Wextra)
 target_link_libraries(kite-window PRIVATE Qt6::Gui Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::DBus)
+
+# bin/test builds and runs this one; it isn't installed.
+find_package(Qt6 COMPONENTS Test)
+if(Qt6Test_FOUND)
+  qt_add_executable(window-test EXCLUDE_FROM_ALL test.cpp)
+  target_compile_definitions(window-test PRIVATE SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(window-test PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Test)
+endif()

@@ -66,12 +66,22 @@ def missing_tools(source):
     return [package for program, package in needed.items() if not shutil.which(program)]
 
 
+def check_tools(source):
+    if lacking := missing_tools(source):
+        raise Problem(f"Its engine is made on this PC, and that needs a few programs first: sudo pacman -S {' '.join(lacking)}")
+
+
 async def install(paths, engine, stop, tell, chosen=""):
     """Gets an engine. `tell(step, done, total)`: "engine" for a download, "building" in percent."""
     version = version_of(engine.source, chosen)
-    final, work = paths.engines / f"{engine.key}-{version}", paths.engines / f".{engine.key}-{version}.new"
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir(parents=True)
+    final, work = paths.engines / f"{engine.key}-{version}", _work(paths, engine, version)
+    # A build that was interrupted goes on where it was, but only once: what
+    # is there may be the reason it failed.
+    again = isinstance(engine.source, Git) and (work / FETCHED).exists()
+    if not again:
+        shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True, exist_ok=True)
+    keep = False
     try:
         if isinstance(engine.source, Git):
             kinds = await _build(engine.source, work, stop, tell)
@@ -87,10 +97,29 @@ async def install(paths, engine, stop, tell, chosen=""):
         shutil.rmtree(final, ignore_errors=True)
         work.rename(final)
         return Installed(final, facts)
+    except hub.Stopped:
+        keep = isinstance(engine.source, Git)
+        raise
+    except Problem:
+        keep = isinstance(engine.source, Git) and not again
+        raise
     except OSError as error:
         raise Problem("The disk is full." if error.errno == 28 else f"The engine couldn't be stored ({error.strerror}).") from None
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+FETCHED = ".fetched"   # its code is all there
+
+
+def _work(paths, engine, version):
+    return paths.engines / f".{engine.key}-{version}.new"
+
+
+def forget(paths, engine):
+    """What is left of a build nobody wants any more."""
+    shutil.rmtree(_work(paths, engine, version_of(engine.source)), ignore_errors=True)
 
 
 def _surroundings(program):
@@ -143,14 +172,13 @@ def _download(paths, source, version, work, stop, tell):
 
 
 async def _build(source, work, stop, tell):
-    if lacking := missing_tools(source):
-        raise Problem(f"Its engine is made on this PC, and that needs a few programs first: sudo pacman -S {' '.join(lacking)}")
+    check_tools(source)
     if not re.fullmatch(r"[0-9a-f]{40}", source.commit):
         raise Problem("The add-on must name one exact version, as 40 characters.")
     hub.room_for(work, 5 << 30)
     code, build = work / ".code", work / ".build"
-    code.mkdir()
-    build.mkdir()
+    code.mkdir(exist_ok=True)
+    build.mkdir(exist_ok=True)
     lines = collections.deque(maxlen=200)
 
     async def run(command, **more):
@@ -179,14 +207,21 @@ async def _build(source, work, stop, tell):
         return program.returncode
 
     tell("building", 0, 100)
+    fetched = work / FETCHED
     script = 'git init -q . && git fetch -q --depth 1 "$1" "$2" && git -c advice.detachedHead=false checkout -q FETCH_HEAD && test "$(git rev-parse HEAD)" = "$2"'
-    if await run(["/bin/sh", "-c", script, "sh", source.url, source.commit], write=[(code, "/code")], network=True, chdir="/code", env={"GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}):
-        raise Problem("Its engine's source code couldn't be fetched. Is there a connection to the internet?", detail="\n".join(lines))
+    if not fetched.exists() and await run(["/bin/sh", "-c", script, "sh", source.url, source.commit], write=[(code, "/code")], network=True, chdir="/code", env={"GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}):
+        text = "\n".join(lines)
+        if re.search(r"resolve host|connect|timed out|early EOF|RPC failed|reset by peer", text, re.IGNORECASE):
+            raise hub.Offline()
+        raise Problem("Its engine's source code couldn't be fetched.", detail=text)
+    fetched.touch()
     card = await asyncio.to_thread(subprocess.run, ["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"], capture_output=True, text=True)
     generation = card.stdout.strip().splitlines()[0].replace(".", "") if card.returncode == 0 and card.stdout.strip() else "all-major"
     options = ["-DCMAKE_BUILD_TYPE=Release", "-DGGML_CUDA=ON", "-DGGML_CUDA_GRAPHS=ON", f"-DCMAKE_CUDA_ARCHITECTURES={generation}", "-DLLAMA_BUILD_SERVER=ON", "-DLLAMA_BUILD_TESTS=OFF",
                "-DLLAMA_BUILD_EXAMPLES=OFF", "-DLLAMA_BUILD_APP=OFF", "-DLLAMA_BUILD_UI=OFF", "-DLLAMA_USE_PREBUILT_UI=OFF", "-DLLAMA_OPENSSL=OFF",
-               "-DCMAKE_INSTALL_RPATH=$ORIGIN", "-DCMAKE_BUILD_RPATH_USE_ORIGIN=ON", *source.options]
+               "-DCMAKE_INSTALL_RPATH=$ORIGIN", "-DCMAKE_BUILD_RPATH_USE_ORIGIN=ON",
+               # The linker's own list of folders is in /etc, which isn't shown to it.
+               f"-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath-link,{CUDA}/lib64", *source.options]
     inside = {"read": [(code, "/code"), CUDA], "write": [(build, "/build")], "env": {"PATH": f"{CUDA}/bin:/usr/bin", "NVCC_CCBIN": "/usr/bin/g++", "CUDACXX": str(CUDA / "bin/nvcc")}}
     if await run(["cmake", "-S", "/code", "-B", "/build", *options], **inside) \
             or await run(["cmake", "--build", "/build", "--target", source.program, "-j", str(max(2, (os.cpu_count() or 4) * 3 // 4))], **inside):
@@ -201,6 +236,7 @@ async def _build(source, work, stop, tell):
     kinds = _kinds((code / "src/llama-arch.cpp").read_text(errors="replace")) if (code / "src/llama-arch.cpp").exists() else []
     shutil.rmtree(build)
     shutil.rmtree(code)
+    fetched.unlink()
     return kinds
 
 
@@ -224,7 +260,7 @@ class Running:
         self.number, self.model, self.engine, self.build, self.flags, self.chosen, self.need = number, model, engine, build, flags, chosen, need
         self.state, self.ready, self.busy, self.asked_by_user = "starting", asyncio.Event(), 0, False
         self.started = self.last_used = time.monotonic()
-        self.process = self.folder = self.failure = None
+        self.process = self.folder = self.failure = self.ending = None
         self.inside = 0              # the first process in the sandbox, as this PC numbers it
         self.on_card, self.took = 0, 0.0
         self.gone, self.quiet = asyncio.Event(), None
@@ -282,6 +318,9 @@ class Running:
         loop.add_reader(out, self._read, out, loop)
         self.inside = await asyncio.to_thread(_child, about)
         self.ending = asyncio.create_task(self._end(on_end))
+        if self.state != "starting":     # it was stopped while it was being started
+            await self.stop()
+            raise self.why()
         try:
             await asyncio.wait_for(self._until_ready(), limit)
         except asyncio.TimeoutError:
@@ -355,7 +394,7 @@ class Running:
             self.state = "leaving"
         if self.quiet:
             self.quiet.cancel()
-        if self.process and self.process.returncode is None:
+        if self.ending and self.process.returncode is None:   # before that, start() sees to it
             if self.inside:
                 try:
                     os.kill(self.inside, signal.SIGKILL)

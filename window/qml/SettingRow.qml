@@ -34,6 +34,7 @@ ColumnLayout {
         }
         Choice {
             Layout.alignment: Qt.AlignTop
+            Layout.fillWidth: row.narrow
             room: row.narrow ? row.width : row.width * 0.62
             fill: row.narrow
             options: row.choices.map(one => ({ "label": one.label, "note": one.note, "value": one.label }))

@@ -15,7 +15,7 @@ def setup(kite):
                  help="How many times Dory goes over each word before writing it. Replies get shorter with more loops, so 2 takes about as long as 1. NVIDIA advises 2.",
                  table=[["Maths test", "75 %", "91 %", "93 %", "95 %"],
                         ["Fixing real code", "47 %", "62 %", "64 %", "66 %"],
-                        ["Time for a word", "1x", "1.4x", "1.9x", "2.3x"]],
+                        ["Time for a word", "1x", "1.4x", "1.8x", "2.2x"]],
                  # Always given: the file itself says 4.
                  args=lambda loops, model: {"--override-kv": f"dory2.num_loops=int:{loops}"})
 

@@ -21,7 +21,7 @@ def setup(kite):
     kite.suggest("glimmer-1.5", "Glimmer 1.5", by="Meta", kind="muse-glimmer", about="For code and long jobs, and it can look at pictures. 30B",
                  repo="meta-models/Muse-Glimmer-1.5-30B-GGUF", stems=["muse-glimmer-1.5-30b"],
                  sizes=[("Best answers", "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf", 15686273440, "Meta's own file"),
-                        ("All on the card", "unsloth/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-UD-Q2_K_XL.gguf", 12440000000, "Faster, with weaker answers")],
+                        ("All on the card", "unsloth/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-UD-Q2_K_XL.gguf", 12439331104, "Faster, with weaker answers")],
                  extra=["mmproj-Muse-Glimmer-1.5-30B-INT4.gguf"])
 
 

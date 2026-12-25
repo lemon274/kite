@@ -247,6 +247,26 @@ class Looking(unittest.TestCase):
         for text in ("https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-NVFP4", "dory-2.0", "Dory 2.0", one.repo):
             self.assertEqual(self.look(text)["name"], "dory-2.0", text)
 
+    def test_a_suggestion_of_which_one_size_is_gone(self):
+        one = next(one for one in self.kite.suggestions if one.name == "dory-2.0")
+        self.repo(one.repo, (one.sizes[0][1], one.sizes[0][2]))
+        self.repo("netprojects/Nemotron-Labs-Dory2.0-4B-GGUF", ("other.gguf", 5))
+        self.assertEqual([size["title"] for size in self.look("dory-2.0")["sizes"]], ["Best answers"])
+
+    def test_something_like_a_suggestion_is_not_it(self):
+        self.repo("someone/Muse-Glimmer-1.5-30B-Example", ("Muse-Glimmer-1.5-30B-Example-Q4_K_M.gguf", 5 << 30))
+        self.assertEqual(self.look("someone/Muse-Glimmer-1.5-30B-Example")["repo"], "someone/Muse-Glimmer-1.5-30B-Example")
+        one = next(one for one in self.kite.suggestions if one.name == "dory-2.0")
+        self.repo(one.repo, (one.sizes[0][1], one.sizes[0][2]), ("Dory2.0-4B-Q4_K_M.gguf", 3 << 30))
+        found = self.look(f"https://huggingface.co/{one.repo}/blob/main/Dory2.0-4B-Q4_K_M.gguf")
+        self.assertEqual(([size["title"] for size in found["sizes"]], found["missing"]), (["Q4_K_M"], ""))
+
+    def test_a_size_that_is_not_there_is_said(self):
+        self.repo("a/One-7B-GGUF", ("One-7B-Q8_0.gguf", 7 << 30), ("One-7B-Q4_K_M.gguf", 4 << 30))
+        self.assertEqual(self.look("a/One-7B-GGUF:Q5_K_M")["missing"], "Q5_K_M")
+        self.assertEqual(self.look("a/One-7B-GGUF:q4_k_m")["missing"], "")
+        self.assertEqual(self.look("https://huggingface.co/a/One-7B-GGUF/blob/main/README.md")["missing"], "")
+
     def test_sizes_parts_and_pictures(self):
         self.repo("me/Thing-7B-GGUF", ("Thing-7B-Q8_0.gguf", 7 << 30), ("sub/Thing-7B-F16-00001-of-00002.gguf", 8 << 30), ("sub/Thing-7B-F16-00002-of-00002.gguf", 7 << 30),
                   ("mmproj-Thing-F16.gguf", 1 << 30), ("Thing-imatrix.gguf", 5), ("../evil.gguf", 5), ("README.md", 5))

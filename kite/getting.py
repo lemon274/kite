@@ -14,11 +14,11 @@ class Getting:
     def __init__(self, facts):
         self.id = facts.get("id") or uuid.uuid4().hex[:8]
         self.name, self.title, self.items = facts["name"], facts["title"], facts["items"]
-        self.engine = facts.get("engine")          # its key, when it has to come too
+        self.engine, self.file = facts.get("engine"), ""   # its engine's key, when that has to come too
         self.paused, self.error, self.detail = facts.get("paused", False), "", ""
         self.stop, self.task = threading.Event(), None
         self.done, self.what, self.marks = 0, "getting", []
-        self.step, self.step_done, self.step_total, self.step_began = "", 0, 0, 0.0
+        self.step, self.step_done, self.step_total, self.step_marks = "", 0, 0, []
 
     def facts(self):
         return {"id": self.id, "name": self.name, "title": self.title, "items": self.items, "engine": self.engine, "paused": self.paused}
@@ -34,9 +34,10 @@ class Getting:
             (then, had), (now, has) = self.marks[0], self.marks[-1]
             if has > had:
                 times.append((self.total - self.done) * (now - then) / (has - had))
-        if self.step == "building" and self.step_done > 2:
-            spent = time.monotonic() - self.step_began
-            times.append(spent * (100 - self.step_done) / self.step_done)
+        if self.step == "building" and len(self.step_marks) > 1:
+            (then, had), (now, has) = self.step_marks[0], self.step_marks[-1]
+            if has > had and now - then > 10:
+                times.append((100 - has) * (now - then) / (has - had))
         return round(max(times)) if times else None
 
     def rate(self):
@@ -45,7 +46,7 @@ class Getting:
         return (self.marks[-1][1] - self.marks[0][1]) / (self.marks[-1][0] - self.marks[0][0])
 
     def show(self):
-        return {"id": self.id, "name": self.name, "title": self.title, "paused": self.paused, "error": self.error, "detail": self.detail,
+        return {"id": self.id, "name": self.name, "title": self.title, "file": self.file, "paused": self.paused, "error": self.error, "detail": self.detail,
                 "done": self.done, "total": self.total, "what": self.what, "rate": round(self.rate()), "left": self.left(),
                 "engine": {"step": self.step, "done": self.step_done, "total": self.step_total} if self.step else None}
 
@@ -54,12 +55,12 @@ class Desk:
     """All that is being fetched. What isn't finished goes on after a restart."""
 
     def __init__(self, manager):
-        self.manager, self.all, self.installs = manager, {}, {}
+        self.manager, self.all, self.under_way = manager, {}, set()
         for facts in read_json(manager.paths.downloads, []):
             try:
                 one = Getting(facts)
                 if all(re.fullmatch(r"[\w .+()-]+\.gguf", item["name"]) and re.fullmatch(r"[\w.-]+/[\w.-]+", item["repo"]) for item in one.items):
-                    self.all[one.id] = one
+                    self._keep(one)
             except (KeyError, TypeError):
                 continue
 
@@ -71,22 +72,38 @@ class Desk:
             if not one.paused:
                 self.start(one)
 
+    def _keep(self, one):
+        one.file = str(self.place(one.items[0])) if one.items else ""
+        self.all[one.id] = one
+
     def add(self, name, title, items, engine):
+        if engine:       # better said now than after an hour of downloading
+            engines.check_tools(self.manager.engine_by_key(engine).source)
+        self.manager.undo_removes({self.place(item) for item in items})
+        which = [(item["repo"], item["path"]) for item in items]
         for one in self.all.values():
-            if [item["path"] for item in one.items] == [item["path"] for item in items] and (items or one.engine == engine):
+            if [(item["repo"], item["path"]) for item in one.items] == which and (items or one.engine == engine):
+                if not self._busy(one):          # its maker may have changed the file since
+                    one.items, one.engine = items, engine
                 self.start(one)
                 return one
         hub.room_for(self.manager.paths.models, sum(item["size"] for item in items))
         one = Getting({"name": name, "title": title, "items": items, "engine": engine})
-        self.all[one.id] = one
-        self.save()
+        self._keep(one)
         self.start(one)
         return one
 
+    @staticmethod
+    def _busy(one):
+        return one.task is not None and not one.task.done()
+
     def start(self, one):
-        if one.task and not one.task.done():
+        if self._busy(one):
+            if one.stop.is_set():                # it is still ending; then it begins again
+                one.paused = False
+                one.task.add_done_callback(lambda _: None if one.paused or self.all.get(one.id) is not one else self.start(one))
             return
-        one.paused, one.error, one.detail, one.stop, one.marks = False, "", "", threading.Event(), []
+        one.paused, one.error, one.detail, one.stop, one.marks, one.step, one.step_marks = False, "", "", threading.Event(), [], "", []
         one.task = asyncio.create_task(self._run(one))
         self.save()
 
@@ -99,17 +116,25 @@ class Desk:
         self.manager.changed()
 
     async def cancel(self, one):
+        self.all.pop(one.id, None)
         await self.pause(one)
         for item in one.items:
             path = self.place(item)
-            path.with_name(path.name + ".part").unlink(missing_ok=True)
+            if path not in self.places():
+                path.with_name(path.name + ".part").unlink(missing_ok=True)
+        await self.manager.scan()        # what did arrive stays only when a model is whole
+        self.manager.sweep(self.place(item) for item in one.items)
         self.manager.tidy()
-        self.all.pop(one.id, None)
+        if one.engine and not any(other.engine == one.engine for other in self.all.values()):
+            await asyncio.to_thread(engines.forget, self.manager.paths, self.manager.engine_by_key(one.engine))
         self.save()
         self.manager.changed()
 
     def place(self, item):
         return self.manager.paths.models / item["repo"] / item["name"]
+
+    def places(self):
+        return {self.place(item) for one in self.all.values() for item in one.items}
 
     async def _run(self, one):
         both = [asyncio.create_task(self._files(one))]
@@ -123,17 +148,35 @@ class Desk:
         elif not any(isinstance(result, BaseException) for result in results):
             self.all.pop(one.id, None)
             await self.manager.scan()
-            self.manager.notify(f"{one.title} is ready", f"Apps can use it with the name {one.name}.")
+            self._arrived(one)
         self.save()
         self.manager.changed()
+
+    def _arrived(self, one):
+        """Its real name comes from the file, so it is only known now."""
+        model = next((model for model in self.manager.library.models if str(model.path) == one.file), None)
+        if model or not one.items:
+            self.manager.notify(f"{one.title} is ready", f"Apps can use it with the name {model.name if model else one.name}.")
+        else:
+            reason = next((text for file, text in self.manager.library.troubles if file == one.file), "It isn't a model Kite can run.")
+            self.manager.troubles[one.file] = {"title": f"{one.title} can't be used", "text": f"{reason} The file is {one.file}", "actions": []}
+            self.manager.notify(f"{one.title} can't be used", reason)
 
     async def _files(self, one):
         before = 0
         for item in one.items:
             path = self.place(item)
+            while path in self.under_way:        # two sizes may share a file, such as the part for pictures
+                if one.stop.is_set():
+                    raise hub.Stopped
+                await asyncio.sleep(0.3)
             if not (path.exists() and path.stat().st_size == item["size"]):
-                await asyncio.to_thread(hub.fetch, hub.link(item["repo"], item["commit"], item["path"]), path, item["size"], item["sha256"], one.stop,
-                                        lambda what, done, before=before: self._heard(one, what, before + done))
+                self.under_way.add(path)
+                try:
+                    await asyncio.to_thread(hub.fetch, hub.link(item["repo"], item["commit"], item["path"]), path, item["size"], item["sha256"], one.stop,
+                                            lambda what, done, before=before: self._heard(one, what, before + done))
+                finally:
+                    self.under_way.discard(path)
             before += item["size"]
             self._heard(one, "getting", before)
         one.what = "here"
@@ -146,12 +189,26 @@ class Desk:
 
     async def _engine(self, one):
         def tell(step, done, total):
+            now = time.monotonic()
             if step != one.step:
-                one.step, one.step_began = step, time.monotonic()
+                one.step, one.step_marks = step, []
+            if not one.step_marks or done != one.step_marks[-1][1]:
+                one.step_marks = [mark for mark in one.step_marks if now - mark[0] < 240] + [(now, done)]
             one.step_done, one.step_total = done, total
             self.manager.changed_from_thread()
 
-        await self.engine(one.engine, tell, one.stop)
+        tries = 0
+        while True:
+            try:
+                await self.engine(one.engine, tell, one.stop)
+                break
+            except hub.Offline:      # as patient as the files are
+                tries += 1
+                if tries > 60:
+                    raise
+                tell("waiting", 0, 1)
+                if await asyncio.to_thread(one.stop.wait, min(30, 2 ** min(tries, 5))):
+                    raise hub.Stopped from None
         one.step = "here"
 
     async def engine(self, key, tell, stop, version=""):
@@ -161,15 +218,20 @@ class Desk:
         if engines.installed(self.manager.paths, engine, version):
             return
         mark = (key, version)
-        while mark in self.installs:
-            await self.installs[mark].wait()
+        while mark in self.under_way:
+            maker = next((one for one in self.all.values() if one.engine == key and one.stop is not stop and one.step in ("engine", "building")), None)
+            if maker:
+                tell(maker.step, maker.step_done, maker.step_total)
+            if stop.is_set():
+                raise hub.Stopped
+            await asyncio.sleep(0.3)
             if engines.installed(self.manager.paths, engine, version):
                 return
-        self.installs[mark] = asyncio.Event()
+        self.under_way.add(mark)
         try:
             await engines.install(self.manager.paths, engine, stop, tell, version)
         finally:
-            self.installs.pop(mark).set()
+            self.under_way.discard(mark)
 
 
 # ------------------------------------------------------ what a link leads to
@@ -179,17 +241,33 @@ def item(repo, commit, file):
 
 
 def note_for(size, room):
-    good = "nearly as good as the original" if size["bits"] >= 6 else "good" if size["bits"] >= 4 else "noticeably weaker answers"
-    return f"{good[0].upper()}{good[1:]}" + ("" if size["bytes"] * 1.03 + (1600 << 20) <= room else ". Partly in normal memory, so slower")
+    bits = size["bits"]
+    good = "The original, in full" if bits > 8 else "Practically the original" if bits > 6 else "Very close to the original" if bits > 4 else "Close to the original" if bits == 4 else "Noticeably weaker answers"
+    return good + ("" if size["bytes"] * 1.03 + (1600 << 20) <= room else ". Partly in normal memory, so slower")
+
+
+FORMS = r"(?:-(?:gguf|nvfp4|m?xfp\d|fp\d+|int\d|bf16|awq|gptq|mlx|\d+bit))*"   # the same model in another form
+
+
+def leads_to(one, repo, plain):
+    """Whether a link or a name means this suggestion, and not only something like it."""
+    if plain in (one.name, re.sub(r"[^a-z0-9.]+", "-", one.title.lower())) or repo == one.repo:
+        return True
+    return not (repo or "").lower().endswith("gguf") and any(re.fullmatch(re.escape(stem) + FORMS, plain) for stem in one.stems)
 
 
 def look(text, suggestions, room):
     """What the user may mean. Runs in a thread; needs the internet."""
     repo, wanted = hub.parse(text)
+    file = wanted.rsplit("/", 1)[-1].lower() if (wanted or "").lower().endswith(".gguf") else ""
     plain = re.sub(r"[^a-z0-9.]+", "-", (repo.split("/")[1] if repo else text).lower()).strip("-")
     for one in suggestions:
-        if plain in (one.name, re.sub(r"[^a-z0-9.]+", "-", one.title.lower())) or repo == one.repo or (any(plain.startswith(stem) for stem in one.stems) and not (repo or "").lower().endswith("gguf")):
-            return suggested(one)
+        if leads_to(one, repo, plain) and (not file or any(place.lower().endswith(file) for _, place, *_ in one.sizes)):
+            found = suggested(one, room)
+            if wanted and (file or ":" in text.split("/")[-1]):
+                at = next((i for i, size in enumerate(found["sizes"]) if wanted.lower().rsplit("/", 1)[-1] in size["file"].lower()), None)
+                found |= {"missing": wanted} if at is None else {"best": at}
+            return found
     if not repo:
         if len(text.strip()) < 2:
             raise Problem("Paste a link from Hugging Face, or type a model's name.", 400)
@@ -198,25 +276,33 @@ def look(text, suggestions, room):
             raise Problem(f"Hugging Face has nothing called “{text.strip()[:60]}” that llama.cpp can run.", 404)
         return {"list": results}
     found = hub.files(repo)
-    if not found["sizes"]:
-        others = hub.quantised(repo)
-        if not others:
-            raise Problem("There is no version of this model that llama.cpp can run. It needs GGUF files.", 404)
-        found = hub.files(others[0])
-        if not found["sizes"]:
-            raise Problem("There is no version of this model that llama.cpp can run. It needs GGUF files.", 404)
-    sizes = found["sizes"]
+    if not found["sizes"] or found["gated"]:
+        # The model itself, or one behind a sign-in. Someone may have made GGUF files of it.
+        others = [hub.files(other) for other in hub.quantised(repo)[:3]]
+        found = next((other for other in others if other["sizes"] and not other["gated"]), None)
+        if not found:
+            raise Problem("There is no version of this model here that llama.cpp can run. It needs GGUF files.", 404)
+    sizes, missing = found["sizes"], ""
     if wanted:
         low = wanted.lower()
-        sizes = [size for size in sizes if size["label"].lower() == low or any(file["path"].lower() == low for file in size["files"])] or sizes
+        exact = [size for size in sizes if size["label"].lower() == low or any(part["path"].lower() == low or part["path"].lower().startswith(low + "/") for part in size["files"])]
+        if not exact and (file or not re.search(r"/(?:blob|resolve|tree|raw)/", text)):    # a link to a README is no size
+            missing = wanted
+        sizes = exact or sizes
     choice = hub.best(sizes, room)
     pictures = found["pictures"][:1]
-    return {"title": hub.nice_name(found["repo"]), "by": found["repo"].split("/")[0], "repo": found["repo"], "kind": found["kind"], "best": sizes.index(choice),
-            "sizes": [{"title": size["label"], "note": note_for(size, room), "file": size["files"][0]["path"], "bytes": size["bytes"],
+    return {"title": hub.nice_name(found["repo"]), "missing": missing, "by": found["repo"].split("/")[0], "repo": found["repo"], "kind": found["kind"], "best": sizes.index(choice),
+            "sizes": [{"title": size["label"], "bits": size["bits"], "note": note_for(size, room), "file": size["files"][0]["path"], "bytes": size["bytes"],
                        "items": [item(found["repo"], found["commit"], file) for file in size["files"] + pictures]} for size in sizes]}
 
 
-def suggested(one):
+def fitting(sizes, room):
+    """The first of a suggestion's sizes that runs all on the card. One that
+    doesn't is several times slower, and far more while the PC is busy."""
+    return next((i for i, bytes_ in enumerate(sizes) if bytes_ + (700 << 20) <= room), len(sizes) - 1)
+
+
+def suggested(one, room):
     """The same for one of the add-ons' suggestions, with its exact files looked up."""
     known = {}
 
@@ -231,11 +317,28 @@ def suggested(one):
                 return item(repo, found["commit"], file)
         raise Problem(f"{path} isn't on Hugging Face any more.", 404)
 
-    sizes = []
+    def those(places):
+        """Without the ones that aren't there any more; the others are still good."""
+        nonlocal gone
+        there = []
+        for place in places:
+            try:
+                there.append(find(place))
+            except Problem as problem:
+                if problem.status != 404:
+                    raise
+                gone = problem
+        return there
+
+    sizes, gone = [], None
     for title, place, bytes_, note in one.sizes:
-        items = [find(place)] + [find(extra) for extra in one.extra]
+        if not (main := those([place])):
+            continue
+        items = main + those(one.extra)
         sizes.append({"title": title, "note": note, "file": place.split("/")[-1], "bytes": items[0]["size"], "items": items})
-    return {"title": one.title, "by": one.by, "repo": one.repo, "kind": one.kind, "best": 0, "sizes": sizes, "name": one.name}
+    if not sizes:
+        raise gone
+    return {"title": one.title, "by": one.by, "repo": one.repo, "kind": one.kind, "missing": "", "best": fitting([size["bytes"] for size in sizes], room), "sizes": sizes, "name": one.name}
 
 
 def summary(found):
@@ -243,4 +346,15 @@ def summary(found):
     if "list" in found:
         return found
     return {**{key: value for key, value in found.items() if key != "sizes"},
-            "sizes": [{key: size[key] for key in ("title", "note", "file", "bytes")} | {"text": gb(sum(item["size"] for item in size["items"]))} for size in found["sizes"]]}
+            "sizes": [{key: size[key] for key in ("title", "note", "file", "bytes")} | {"text": gb(sum(item["size"] for item in size["items"])), "main": i in few(found)} for i, size in enumerate(found["sizes"])]}
+
+
+def few(found):
+    """Of twenty sizes, the three worth reading about: the best one for this
+    card, one clearly larger and one clearly smaller."""
+    sizes, best = [size["bytes"] for size in found["sizes"]], found["best"]
+    if len(sizes) <= 4:
+        return set(range(len(sizes)))
+    larger = [i for i, size in enumerate(sizes) if size > sizes[best] * 1.2 and found["sizes"][i].get("bits", 0) <= 8]
+    smaller = [i for i, size in enumerate(sizes) if size < sizes[best] * 0.67]
+    return {best, *([max(larger)] if larger else []), *([min(smaller)] if smaller else [])}   # the list goes from large to small

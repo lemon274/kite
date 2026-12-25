@@ -6,6 +6,8 @@ T.ToolTip {
     y: parent ? parent.height + 6 : 0
     x: parent ? Math.round((parent.width - width) / 2) : 0
     delay: 500
+    scale: kite.zoom
+    transformOrigin: T.Popup.TopLeft
     margins: 8
     padding: 10
     implicitWidth: Math.min(300, words.implicitWidth + 20)

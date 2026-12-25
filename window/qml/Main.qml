@@ -13,7 +13,7 @@ T.ApplicationWindow {
     color: Look.ground
 
     property string open: ""      // what the user chose to see
-    property string awaited: ""   // the name of a model on its way, to show once it is here
+    property string awaited: ""   // the file of a model on its way, to show once it is here
     property real scrolled: 0
     property string said: ""
     readonly property var models: kite.state.models ?? []
@@ -31,7 +31,7 @@ T.ApplicationWindow {
         if (open.startsWith("getting:")) {
             if (coming.some(one => "getting:" + one.id === open))
                 return open;
-            const here = models.find(one => one.name === awaited);
+            const here = models.find(one => one.file === awaited);
             if (here)
                 return here.id;
         } else if (models.some(one => one.id === open)) {
@@ -41,14 +41,21 @@ T.ApplicationWindow {
         return busy ? busy.id : models.length ? models[0].id : coming.length ? "getting:" + coming[0].id : "add";
     }
     readonly property string kind: shown === "add" || shown === "settings" ? shown : shown.startsWith("getting:") ? "getting" : "model"
-    onShownChanged: { flick.contentY = 0; menu.close(); }
+    onShownChanged: { flick.contentY = 0; menu.close(); Qt.callLater(hold); }
 
-    function show_(what: string): void { open = what; if (what.startsWith("getting:")) awaited = getting_(what.slice(8)).name ?? ""; }
-    function follow(id: string, name: string): void { awaited = name; open = "getting:" + id; }
+    // A model stays in view, also when it leaves the card and another is in use.
+    function hold(): void { if (kind === "model" && open !== shown && !open.startsWith("getting:")) open = shown; }
+    function show_(what: string): void { menu.close(); open = what; if (what.startsWith("getting:")) awaited = getting_(what.slice(8)).file ?? ""; }
+    function follow(id: string, file: string): void { awaited = file; open = "getting:" + id; }
     function say(text: string): void { said = text; quiet.restart(); }
-    // Most problems have a card of their own; the rest is said at the foot.
-    function ask(wish: var): void {
-        kite.ask(wish, (value, error) => { if (error && !(kite.state.troubles ?? []).length) say(error); });
+    // Problems with a card of their own are "shown"; the rest is said at the foot.
+    function ask(wish: var, done: var): void {
+        kite.ask(wish, (value, error) => {
+            if (error && !value?.shown)
+                say(error);
+            if (!error && done)
+                done(value);
+        });
     }
     function load(id: string): void { ask({ "do": "load", "model": id }); }
     function act(wish: var): void {
@@ -63,7 +70,27 @@ T.ApplicationWindow {
     }
     Timer { id: quiet; interval: 9000; onTriggered: win.said = "" }
 
+    // With the keyboard, what is chosen has to be in sight. A click never moves the page.
+    onActiveFocusItemChanged: {
+        const item = activeFocusItem;
+        let up = item;
+        while (up && up !== columns)
+            up = up.parent;
+        if (!up || item.visualFocus === false)
+            return;
+        const y = item.mapToItem(columns, 0, 0).y + columns.y;
+        if (y < flick.contentY + 20)
+            scroll(y - 40 - flick.contentY);
+        else if (y + item.height > flick.contentY + flick.height - 20)
+            scroll(y + item.height + 40 - flick.height - flick.contentY);
+    }
+    function scroll(by: real): void { flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, flick.contentY + by)); }
+
     readonly property bool typing: !!activeFocusItem && "cursorPosition" in activeFocusItem
+    Shortcut { sequence: "PgUp"; enabled: !win.typing; onActivated: win.scroll(60 - flick.height) }
+    Shortcut { sequence: "PgDown"; enabled: !win.typing; onActivated: win.scroll(flick.height - 60) }
+    Shortcut { sequence: "Home"; enabled: !win.typing; onActivated: win.scroll(-1e6) }
+    Shortcut { sequence: "End"; enabled: !win.typing; onActivated: win.scroll(1e6) }
     Shortcut { sequence: "Shift+Escape"; onActivated: win.ask({ "do": "unload" }) }
     Shortcut { sequence: "Ctrl+Return"; onActivated: if (win.kind === "model") win.load(win.shown) }
     Shortcut { sequence: "Up"; enabled: !win.typing; onActivated: win.step(-1) }
@@ -98,6 +125,7 @@ T.ApplicationWindow {
             Btn {
                 x: 8
                 y: 7
+                width: Math.min(implicitWidth, content.width - 100)
                 kind: "quiet"
                 mark: "down"
                 text: win.kind === "model" ? win.model(win.shown).title ?? "Kite" : win.kind === "getting" ? win.getting_(win.shown.slice(8)).title ?? "Kite" : "Kite"
@@ -117,6 +145,8 @@ T.ApplicationWindow {
             y: 0
             width: Math.min(300, content.width - 40)
             height: content.height
+            scale: kite.zoom          // it isn't inside the enlarged content
+            transformOrigin: T.Popup.TopLeft
             modal: true
             focus: true
             closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
@@ -175,7 +205,7 @@ T.ApplicationWindow {
                             Layout.fillWidth: true
                             Words { Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 13; color: Look.soft; text: note.modelData.text }
                             Btn { visible: !!note.modelData.origin; text: "Allow it"; onClicked: win.ask({ "do": "change", "key": "origin_add", "value": note.modelData.origin }) }
-                            Btn { kind: "quiet"; mark: "close"; hint: "Hide this"; onClicked: win.ask({ "do": "dismiss", "trouble": "notes" }) }
+                            Btn { kind: "quiet"; mark: "close"; hint: "Hide this"; onClicked: win.ask({ "do": "dismiss", "note": note.modelData.key }) }
                         }
                     }
                 }

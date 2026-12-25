@@ -16,7 +16,8 @@ T.Button {
     Keys.onReturnPressed: click()
     Keys.onEnterPressed: click()
     contentItem: Item {
-        implicitWidth: row.implicitWidth
+        // Of the whole text, so a button that has to be narrower knows how wide it would like to be.
+        implicitWidth: (control.mark !== "" ? 16 : 0) + (control.text !== "" ? caption.implicitWidth : 0) + (control.mark !== "" && control.text !== "" ? 8 : 0)
         implicitHeight: row.implicitHeight
         Row {
             id: row
@@ -26,6 +27,8 @@ T.Button {
             Words {
                 id: caption
                 visible: text !== ""
+                width: Math.min(implicitWidth, control.availableWidth - (control.mark !== "" ? 24 : 0))
+                elide: Text.ElideMiddle
                 text: control.text
                 weight: control.kind === "strong" ? 600 : 520
                 color: control.kind === "strong" ? Look.ground : control.kind === "danger" ? Look.bad : control.kind === "quiet" && !control.hovered ? Look.soft : Look.ink

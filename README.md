@@ -16,6 +16,7 @@ leaves the card after 15 minutes without a request.
 
 ```
 kite add dory-2.0          get a model; a Hugging Face link works too
+kite remove NAME           delete one
 kite list                  the models here, and what apps call them
 kite load dory-2.0@4       put one on the card, here with four loops
 kite speed dory-2.0        measure it
@@ -44,14 +45,16 @@ def setup(kite):
                  args=lambda count, model: {"--n-cpu-moe": count})
 ```
 
-Something that looks at every request before the model does:
+Something that looks at every request before the model does, here a second name
+for a model:
 
 ```python
 def setup(kite):
-    kite.on_request(short)
+    kite.on_request(coder)
 
-def short(request):
-    request.body.setdefault("max_tokens", 2000)
+def coder(request):
+    if request.body.get("model") == "coder":
+        request.body["model"] = "glimmer-1.5@highest"
 ```
 
 A new model that needs its maker's own llama.cpp. Kite fetches exactly that
@@ -73,12 +76,13 @@ What `setup(kite)` can call:
 | `kite.engine(key, title, source, kinds)` | A program that runs models: `Release(...)` for ready-made files on GitHub, `Git(...)` for one to build. |
 | `kite.flags(kinds, make)` | Options a kind of model always starts with. |
 | `kite.memory(kinds, count)` | How much of the card a chat takes, when Kite's own sum isn't right for it. |
-| `kite.on_request(look)` | Sees each request, and may change `request.body`. |
+| `kite.on_request(look)` | Sees each request, and may change `request.body`, also the model's name in it. |
 | `kite.suggest(name, title, ...)` | A model on the first screen. |
 | `kite.neighbour(unit, title, free)` | Another program that uses the card, and the command that makes it let go. |
 
-A mistake in an add-on switches off that add-on, not Kite. The reason is under
-Settings, and in `kite status`.
+A mistake in an add-on never stops Kite. What fails is left out: the whole file
+when it can't be read, one setting when a function of it fails, or one request's
+change. The reason is under Settings, and in `kite status`.
 
 ## Nothing is saved
 
@@ -99,8 +103,8 @@ apps ──► door ──► engine (llama.cpp, one for each loaded model)
 - Nothing is swapped to the disk, and a crash leaves no copy of the memory.
   Before the PC sleeps Kite takes the models off the card, since NVIDIA's driver
   would otherwise write the card's memory to `/var/tmp`.
-- Only programs of this user can use the address. Web pages can't, unless you
-  allow one.
+- Only programs of this user can use the address, and pages served from this PC
+  itself (`localhost`). Other web pages can't, unless you allow one.
 
 Kite connects to Hugging Face and GitHub when you look for a model or get
 something, and never otherwise.
