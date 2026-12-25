@@ -88,7 +88,9 @@ class Library:
         for model in found:
             taken.setdefault(model.name, []).append(model)
         for name, same in taken.items():
-            for i, model in enumerate(sorted(same, key=lambda m: -m.bytes)):
+            # The one that has been here longest keeps the plain name, so a name
+            # apps use never comes to mean another file.
+            for i, model in enumerate(sorted(same, key=lambda m: (m.path.stat().st_mtime_ns if m.path.exists() else 0, m.path.name))):
                 if len(same) > 1:
                     # The same size from two makers gets the maker's name as well, and then a number.
                     long = f"{name}:{(model.size or str(i + 1)).lower()}"
@@ -96,7 +98,7 @@ class Library:
                     long = next(one for one in (long, maker, *(f"{long}-{n}" for n in range(2, 1000))) if one not in given)
                     given.add(long)
                     model.also.append(long)
-                    if i:                       # the largest keeps the plain name
+                    if i:
                         model.name = long
         self.troubles = troubles
         self.models = sorted(found, key=lambda model: (model.title.lower(), -model.bytes))

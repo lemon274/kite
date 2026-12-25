@@ -26,7 +26,8 @@ kite update                look for a newer llama.cpp and get it
 ```
 
 An app can choose a setting itself, with an `@` in the model's name:
-`dory-2.0@4`, `glimmer-1.5@low`.
+`dory-2.0@4`, `glimmer-1.5@low`. A second size of a model gets a name with its
+size in it, such as `dory-2.0:q8_0`; the first keeps the plain one.
 
 ## Adding a feature
 
