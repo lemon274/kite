@@ -94,7 +94,13 @@ def show_getting(line, id_, file):
             print("\r\033[K" + ", ".join(parts or ["checking"]), end="", flush=True)
             time.sleep(1)
     except KeyboardInterrupt:
-        print("\nIt goes on without this terminal. To cancel it: kite remove " + shlex.quote(Path(file).stem))
+        print("\nIt goes on without this terminal. To cancel it: kite remove " + shlex.quote(stem(file)))
+
+
+def stem(file):
+    """A file's name for typing, without the numbers of its parts."""
+    from .models import PART
+    return PART.sub("", Path(file).stem)
 
 
 def window(arguments):
@@ -177,13 +183,13 @@ def main(arguments):
     elif what == "remove":
         name = next((word for word in rest if not word.startswith("--")), "")
         state = line.ask(do="state")
-        here, coming = ([one for one in state[key] if name.lower() in (one["name"], one["title"].lower(), Path(one["file"]).stem.lower())] for key in ("models", "getting"))
+        here, coming = ([one for one in state[key] if name.lower() in (one["name"], one["title"].lower(), stem(one["file"]).lower(), one["id"])] for key in ("models", "getting"))
         coming = [one for one in coming if one["file"] not in [other["file"] for other in here]]
         if "--here" not in rest:
             if here and coming and "--coming" not in rest:
                 raise SystemExit(f"{name} is on this PC, and another size of it is on its way. Add --here to delete the one that is here, or --coming to cancel the other.")
             if len(coming) > 1:
-                raise SystemExit("More than one of these is on its way. Cancel one with:\n" + "\n".join(f"  kite remove {shlex.quote(Path(one['file']).stem)}" for one in coming))
+                raise SystemExit("More than one of these is on its way. Cancel one with:\n" + "\n".join(f"  kite remove {one['id']}   {'/'.join(Path(one['file']).parts[-3:])}" for one in coming))
             if "--coming" in rest and not coming:
                 raise SystemExit(f"{name} isn't on its way.")
             if coming:
