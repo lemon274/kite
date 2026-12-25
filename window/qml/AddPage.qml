@@ -65,7 +65,7 @@ ColumnLayout {
                 readonly property var coming: win.coming.find(other => other.name === one.name) ?? null
                 Layout.fillHeight: true
                 spacing: 6
-                Words { text: tile.one.title ?? ""; font.pixelSize: 20; weight: 600; optical: 20 }
+                Words { Layout.fillWidth: true; wrapMode: Text.Wrap; text: tile.one.title ?? ""; font.pixelSize: 20; weight: 600; optical: 20 }
                 Words { Layout.fillWidth: true; text: (tile.one.about ?? "") + ", by " + (tile.one.by ?? "") + "."; wrapMode: Text.Wrap; color: Look.soft; lineHeight: 1.1 }
                 Words {
                     Layout.fillWidth: true

@@ -73,7 +73,7 @@ What `setup(kite)` can call:
 
 | | |
 |---|---|
-| `kite.setting(key, title, choices, ...)` | A choice for each model. `args(value, model)` gives options for the engine, and changing it reloads the model. `request(value, request)` changes each request, without a reload. `models` says which models have it, `more=True` puts it under More, `names=True` lists `model@choice` for apps, `table` adds rows that compare the choices. |
+| `kite.setting(key, title, choices, ...)` | A choice for each model. `args(value, model)` gives options for the engine, or nothing, and changing it reloads the model. `request(value, request)` changes each request, without a reload. `models` says which models have it, `more=True` puts it under More, `names=True` lists `model@choice` for apps, `table` adds rows that compare the choices. |
 | `kite.engine(key, title, source, kinds)` | A program that runs models: `Release(...)` for ready-made files on GitHub, `Git(...)` for one to build. |
 | `kite.flags(kinds, make)` | Options a kind of model always starts with. |
 | `kite.memory(kinds, count)` | How much of the card a chat takes, when Kite's own sum isn't right for it. |
