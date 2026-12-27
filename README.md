@@ -5,10 +5,11 @@ of them. That is all it does: no chat window, and nothing is ever saved.
 
 - **Dory 2.0**, NVIDIA's looped model, with one to four loops
 - **Glimmer 1.5**, Meta's 30B model for code
+- **NemoChonk Nano**, Mistral's 95B model, which lives mostly in normal memory
 - any other model llama.cpp can run
 
 Open **Kite** from the app launcher, press **Get it**, and point an app at
-`http://127.0.0.1:8085/v1` with the name `dory-2.0` or `glimmer-1.5`. It works
+`http://127.0.0.1:8085/v1` with the name `dory-2.0`, `glimmer-1.5` or `nemochonk`. It works
 like OpenAI's API and needs no key. The model loads when an app asks for it, and
 leaves the card after 15 minutes without a request.
 
@@ -84,6 +85,16 @@ What `setup(kite)` can call:
 A mistake in an add-on never stops Kite. What fails is left out: the whole file
 when it can't be read, one setting when a function of it fails, or one request's
 change. The reason is under Settings, and in `kite status`.
+
+## Models larger than the card
+
+A model of many small experts, such as NemoChonk, needs only a few of them for
+each word. Kite keeps them all in normal memory and lets llama.cpp move the ones
+a chat uses most to the card, so it takes whatever room is free there. An add-on
+suggests such a model with `spread=True`.
+
+It holds on to that normal memory only when 10 GB stays free for other programs.
+More, Normal memory changes that.
 
 ## Nothing is saved
 

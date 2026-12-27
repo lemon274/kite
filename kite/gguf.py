@@ -1,6 +1,7 @@
 """Reads what a GGUF file says about itself. The file comes from the internet,
 so every length in it is checked before it is believed."""
 
+import re
 import struct
 
 from .common import Problem
@@ -8,6 +9,7 @@ from .common import Problem
 SCALARS = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
 LONGEST_KEPT = 2048  # of a list; word lists are far longer, and only their length matters
 LARGEST_HEADER = 256 << 20
+EXPERTS = re.compile(r"_(?:ch)?exps\b")  # those that take turns; the one they share is called shexp
 
 
 class Reader:
@@ -51,7 +53,7 @@ class Reader:
 
 
 def read(path):
-    """The facts in the file, plus the size of its word table and output."""
+    """The facts in the file, plus the size of its word table, output and experts."""
     with open(path, "rb") as file:
         reader = Reader(file)
         if reader.take(4) != b"GGUF":
@@ -78,6 +80,7 @@ def read(path):
         sizes = {name: end - place for (place, name), end in zip(places, ends)}
     meta["kite.word_table"] = sizes.get("token_embd.weight", 0)
     meta["kite.has_output"] = "output.weight" in sizes
+    meta["kite.experts"] = sum(size for name, size in sizes.items() if EXPERTS.search(name))
     return meta
 
 

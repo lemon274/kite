@@ -74,7 +74,7 @@ ColumnLayout {
                     font.pixelSize: 13
                     lineHeight: 1.15
                     color: tile.first.over > 0 && !tile.one.have && !tile.coming ? Look.warn : Look.faint
-                    text: tile.one.have ? "On this PC." : tile.coming ? "On its way." : tile.first.title + ", " + tile.first.text + ". " + tile.first.note + ". " + (tile.first.over > 0 ? Say.size(tile.first.over) + " more than is free on the card now. That part runs from normal memory, so it writes slower." : "Fits on your card.")
+                    text: tile.one.have ? "On this PC." : tile.coming ? "On its way." : tile.first.title + ", " + tile.first.text + ". " + tile.first.note + ". " + (tile.first.over > 0 ? Say.size(tile.first.over) + " more than is free on the card now. That part runs from normal memory, so it writes slower." : tile.one.spread ? "" : "Fits on your card.")
                 }
                 Item { Layout.fillHeight: true }
                 Row {

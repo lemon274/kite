@@ -5,6 +5,7 @@ from .gguf import fact
 
 MIB = 1 << 20
 WORK = 600 * MIB  # CUDA's own share and room to work in, from real loads
+CACHE = 2 << 30   # the least for experts on the card, below which it is hardly worth it
 VALUE = 2         # bytes; the chat is kept in 16 bits
 
 

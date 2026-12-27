@@ -333,7 +333,11 @@ class Manager:
         weights = memory.weights(model.meta, model.bytes)
         if model.pictures and flags.get("--mmproj-offload"):
             weights += model.pictures.stat().st_size
-        return settings, labels, flags, {"weights": weights, "chat": chat, "total": int(weights + chat + memory.WORK)}
+        total = int(weights + chat + memory.WORK)
+        # With its experts in normal memory, and the busy ones on the card, any room beyond this will do.
+        spread = model.experts and flags.get("--moe-cache-fit")
+        least = min(total, total - model.experts + memory.CACHE) if spread else total
+        return settings, labels, flags, {"weights": weights, "chat": chat, "total": total, "least": least}
 
     def default(self):
         models = self.models()
@@ -486,7 +490,7 @@ class Manager:
             return await switch()
 
         def room(ones):
-            return self.card.free + sum(one.on_card or one.need["total"] for one in ones)
+            return self.card.free + sum(one.on_card or one.need["least"] for one in ones)
 
         async def make_way():
             while need["total"] > self.card.free and self.running:
@@ -503,21 +507,24 @@ class Manager:
         while True:
             other = self.card.biggest(but=self._our_pids())
             taken = other is not None and other[1] >= BIG
-            if anyway or not taken or room(self.running.values()) >= need["total"]:   # else they would leave for nothing
+            unit, name = await asyncio.to_thread(program, other[0]) if taken else ("", "")
+            title, free = next(((title, free) for known, title, free in self.kite.neighbours if known == unit), (name, None))
+            ours = room(self.running.values())
+            # One that would only like more room gets it from a neighbour that may be sent away.
+            likes = ours < need["total"] and free and self.settings["free_card"] and free not in freed
+            if anyway or not taken or ours >= need["least"] and not likes:   # else they would leave for nothing
                 await switch()
                 await make_way()
-            if need["total"] <= self.card.free or anyway:
-                return
+                if need["least"] <= self.card.free or anyway:
+                    return
             if not taken:
                 break
-            unit, name = await asyncio.to_thread(program, other[0])
-            title, free = next(((title, free) for known, title, free in self.kite.neighbours if known == unit), (name, None))
             if free and self.settings["free_card"] and free not in freed:
                 freed.append(free)
                 await self._free(free)
                 still()
                 continue                         # and look again at who has it now
-            text = f"{title} is using {gb(other[1])}. {model.title} needs {gb(need['total'])}, and {gb(room(self.running.values()))} is left for it."
+            text = f"{title} is using {gb(other[1])}. {model.title} needs {gb(need['least'])}, and {gb(room(self.running.values()))} is left for it."
             actions = [{"do": "load", "model": model.id, "free": True, "label": f"Unload {title}'s model and load {model.title}"}] if free else [{"do": "load", "model": model.id, "label": "Try again"}]
             actions.append({"do": "load", "model": model.id, "anyway": True, "label": "Load it anyway, slower"})
             for action in actions:
@@ -529,8 +536,8 @@ class Manager:
                 self.notify(f"{model.title} needs the card", text)
             raise Shown(f"{model.title} can't load: the graphics card is full. {text} Open Kite to make room.")
         # A model larger than the card may run partly from normal memory, but not nearly all of it.
-        if self.card.free < min(need["total"], self.card.total) * 0.5:
-            raise Problem(f"{model.title} needs {gb(need['total'])} of the card and only {gb(self.card.free)} is free. Close something that uses it.")
+        if self.card.free < min(need["least"], self.card.total) * 0.5:
+            raise Problem(f"{model.title} needs {gb(need['least'])} of the card and only {gb(self.card.free)} is free. Close something that uses it.")
 
     async def _free(self, command):
         try:
@@ -1034,9 +1041,9 @@ class Manager:
         have = any(model.name.partition(":")[0] == one.name for model in self.models())
         free = self.card.free + self._ours()
         need = [bytes_ + (700 << 20) for _, _, bytes_, _ in one.sizes]
-        return {"name": one.name, "title": one.title, "by": one.by, "about": one.about, "repo": one.repo, "have": have,
-                "best": getting.fitting([bytes_ for _, _, bytes_, _ in one.sizes], free) if free else 0,
-                "sizes": [{"title": title, "bytes": bytes_, "text": gb(bytes_), "note": note, "over": max(0, need[i] - free) if free else 0} for i, (title, _, bytes_, note) in enumerate(one.sizes)]}
+        return {"name": one.name, "title": one.title, "by": one.by, "about": one.about, "repo": one.repo, "have": have, "spread": one.spread,
+                "best": getting.fitting([bytes_ for _, _, bytes_, _ in one.sizes], free) if free and not one.spread else 0,
+                "sizes": [{"title": title, "bytes": bytes_, "text": gb(bytes_), "note": note, "over": max(0, need[i] - free) if free and not one.spread else 0} for i, (title, _, bytes_, note) in enumerate(one.sizes)]}
 
     def _model(self, model):
         try:
@@ -1049,14 +1056,14 @@ class Manager:
             settings, labels, flags, need = self.plan(model)
             error = ""
         except Exception as problem:   # an add-on's mistake
-            settings, labels, need, error = [], {}, {"weights": 0, "chat": 0, "total": 0}, problem.text if isinstance(problem, Problem) else told(problem)
+            settings, labels, need, error = [], {}, {"weights": 0, "chat": 0, "total": 0, "least": 0}, problem.text if isinstance(problem, Problem) else told(problem)
         state = "off" if not run else {"starting": "loading", "ready": "ready", "leaving": "leaving"}[run.state]
         if state == "ready" and run.busy:
             state = "measuring" if run.measuring else "writing"
         if state == "ready" and run.wish:
             state = "leaving"
-        spill = 0
-        if run and run.state == "ready" and run.on_card and run.need["total"] - run.on_card > 700 << 20:
+        spill, spread = 0, need["least"] < need["total"]
+        if not spread and run and run.state == "ready" and run.on_card and run.need["total"] - run.on_card > 700 << 20:
             spill = run.need["total"] - run.on_card
         free = self.card.free + self._ours()      # Kite's other models would make way
         speeds = self.facts["speeds"].get(model.id, [])
@@ -1076,7 +1083,7 @@ class Manager:
             "loading_for": round(time.monotonic() - run.started) if run and run.state == "starting" else 0, "loads_in": self.facts["loads"].get(model.id, 0),
             "last": self.speeds.get(model.id), "live": self.live.get(run.number) if run else None, "measured": measured,
             "settings": rows, "running": run.chosen if run else None,
-            "need": need, "short": max(0, need["total"] - free) if self.card.total else 0, "spill": spill, "on_card": run.on_card if run else 0,
+            "need": need, "spread": spread, "short": max(0, need["least"] - free) if self.card.total else 0, "spill": spill, "on_card": run.on_card if run else 0,
             "engine": {"title": engine.title, "version": build.version if build else "", "ready": bool(build), "made": isinstance(engine.source, Git),
                        "getting": next((one.show() for one in self.desk.all.values() if one.engine and one.engine == engine.key and one.step != "here" and not (one.items and (one.paused or one.error))), None)}, "error": error, "pictures": bool(model.pictures),
         }
