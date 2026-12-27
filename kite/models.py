@@ -39,6 +39,11 @@ class Model:
         return self.fact("context_length", 0) or 0
 
     @property
+    def experts(self):
+        """How many bytes of it are experts, of which each word needs only a few."""
+        return self.meta.get("kite.experts", 0)
+
+    @property
     def scale(self):
         """12B and the like."""
         label = str(self.meta.get("general.size_label", ""))
@@ -65,7 +70,10 @@ class Library:
                 try:
                     files = [path] if not part else [path.with_name(PART.sub(f"-{i:05d}-of-{part[2]}", path.stem) + ".gguf") for i in range(1, int(part[2]) + 1)]
                     mark = (str(path), tuple((file.stat().st_size, file.stat().st_mtime_ns) for file in files))
-                    meta = self.known.get(mark) or gguf.read(path)
+                    meta = self.known.get(mark)
+                    if not meta:
+                        meta = gguf.read(path)
+                        meta["kite.experts"] += sum(gguf.read(file)["kite.experts"] for file in files[1:])
                 except (OSError, Problem, ValueError) as error:
                     missing = isinstance(error, FileNotFoundError) and part
                     troubles.append((str(path), "A part of it is missing." if missing else getattr(error, "text", "This file can't be read.")))

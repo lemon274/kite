@@ -22,8 +22,8 @@ from kite.manager import Manager  # noqa: E402
 GB = 1 << 30
 
 
-def gguf(path, kind, size=4096, **facts):
-    """A model file with a header and nothing much behind it."""
+def gguf(path, kind, size=4096, experts=0, **facts):
+    """A model file with a header and nothing much behind it. `experts` of its bytes are experts."""
     def text(value):
         data = value.encode()
         return struct.pack("<Q", len(data)) + data
@@ -40,8 +40,10 @@ def gguf(path, kind, size=4096, **facts):
         return struct.pack("<I", 8) + text(one)
 
     meta = {"general.architecture": kind, **{name if name.startswith(("general.", "tokenizer.")) else f"{kind}.{name}": each for name, each in facts.items()}}
-    data = b"GGUF" + struct.pack("<IQQ", 3, 1, len(meta)) + b"".join(text(name) + value(each) for name, each in meta.items())
+    data = b"GGUF" + struct.pack("<IQQ", 3, 2 if experts else 1, len(meta)) + b"".join(text(name) + value(each) for name, each in meta.items())
     data += text("output.weight") + struct.pack("<IQIQ", 1, 32, 0, 0)
+    if experts:
+        data += text("blk.0.ffn_up_exps.weight") + struct.pack("<IQIQ", 1, 32, 0, size - experts)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as file:
         file.write(data)
@@ -114,7 +116,7 @@ class FakeCard:
         self.programs = list(self.others)
         for one in self.manager.running.values() if self.manager else ():
             if one.inside and one.state != "gone":
-                self.programs.append((one.inside, one.need["total"]))
+                self.programs.append((one.inside, one.need["total"] if one.need["least"] == one.need["total"] else max(one.need["least"], 12 * GB)))
         self.free = max(0, self.total - sum(used for _, used in self.programs))
         return self
 
@@ -148,11 +150,12 @@ class World(unittest.IsolatedAsyncioTestCase):
             "glimmer": lambda: gguf(self.paths.models / "meta-models/Muse-Glimmer-1.5-30B-GGUF/Glimmer-Q4_K_M.gguf", "muse-glimmer", 12 * GB, **usual),
             "small": lambda: gguf(self.paths.models / "someone/Tiny-Thinker-1B-GGUF/Tiny-Thinker-1B-Q8_0.gguf", "llama", 1 * GB, **usual, **{"tokenizer.chat_template": "{% if enable_thinking %}"}),
             "slowly": lambda: gguf(self.paths.models / "someone/Slowly-2B-GGUF/Slowly-2B-Q8_0.gguf", "llama", 2 * GB, **usual),
+            "large": lambda: gguf(self.paths.models / "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF/NemoChonk-Nano-IQ2_S.gguf", "nemochonk", 32 * GB, experts=30 * GB, **usual),
             "broken": lambda: gguf(self.paths.models / "someone/Broken-9B-GGUF/Broken-9B-Q4_K_M.gguf", "zzz", 2 * GB, **usual),
         }
         for name in self.models:
             makes[name]()
-        for key, version, kinds in (("llama", "b13712", ["llama", "muse-glimmer"]), ("dory", "c7a2009584", ["dory2"])):
+        for key, version, kinds in (("llama", "b13712", ["llama", "muse-glimmer", "nemochonk"]), ("dory", "c7a2009584", ["dory2"])):
             folder = self.paths.engines / f"{key}-{version}"
             folder.mkdir()
             (folder / "llama-server").write_text(ENGINE)

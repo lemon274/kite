@@ -1,13 +1,29 @@
 #!/usr/bin/bash
-# Runs all tests, or those named: bin/test test_service.Trouble, or bin/test window
+# Runs all tests at the same time, or those named: bin/test test_service.Trouble, or bin/test window
 set -e
 cd "$(dirname "$(readlink -f "$0")")/.."
-if [ $# -eq 0 ] || [ "$1" = window ]; then
+if [ "${1:-}" = window ]; then
   cmake -S window -B build -DCMAKE_BUILD_TYPE=Release >/dev/null
   cmake --build build --target window-test -j >/dev/null
-  QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 build/window-test -silent
-  if [ "${1:-}" = window ]; then exit; fi
+  QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 exec build/window-test -silent
 fi
-if [ $# -eq 0 ]; then set -- test_core test_service test_troubles; fi
-cd tests
-exec /usr/bin/python3 -B -W error::SyntaxWarning -m unittest "$@"
+if [ $# -gt 0 ]; then
+  cd tests
+  exec /usr/bin/python3 -B -W error::SyntaxWarning -m unittest "$@"
+fi
+said=$(mktemp -d)
+trap 'rm -rf "$said"' EXIT
+parts=(window)
+for file in tests/test_*.py; do
+  while read -r name; do parts+=("$(basename "$file" .py).$name"); done < <(sed -nE 's/^class (\w+)\((World|unittest\..*)\):.*/\1/p' "$file")
+done
+declare -A runs
+for part in "${parts[@]}"; do
+  bin/test "$part" >"$said/$part" 2>&1 & runs[$part]=$!
+done
+bad=0
+for part in "${parts[@]}"; do
+  if wait "${runs[$part]}"; then echo "$part: $(grep -E '^(Ran|Totals)' "$said/$part")"
+  else bad=1; echo "$part FAILED"; cat "$said/$part"; fi
+done
+exit $bad

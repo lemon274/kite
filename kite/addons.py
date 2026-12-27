@@ -94,6 +94,7 @@ class Suggestion:
     extra: list = field(default_factory=list)  # more files that come with it
     kind: str = ""
     stems: list = field(default_factory=list)
+    spread: bool = False      # much larger than the card, with its experts in normal memory
 
 
 class Kite:
@@ -155,12 +156,12 @@ class Kite:
         functions("on_request", look=look)
         self.hooks.append(look)
 
-    def suggest(self, name, title, sizes, repo, by="", about="", extra=(), kind="", stems=()):
+    def suggest(self, name, title, sizes, repo, by="", about="", extra=(), kind="", stems=(), spread=False):
         """A model on the first screen. Each size: what to call it, its file, how many bytes, and a note."""
         sizes = [(str(size), str(file), int(count), text(note)) for size, file, count, note in sizes]
         if not sizes or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
             raise ValueError(f"{name}: it needs a repo, as in owner/name, and at least one size")
-        self.suggestions.append(Suggestion(str(name), str(title), text(by), text(about), repo, sizes, texts(extra or ()), text(kind), texts(stems or ())))
+        self.suggestions.append(Suggestion(str(name), str(title), text(by), text(about), repo, sizes, texts(extra or ()), text(kind), texts(stems or ()), bool(spread)))
 
     def neighbour(self, unit, title, free=None):
         """Another program that uses the card, and the command that makes it let go."""
@@ -352,6 +353,15 @@ def take_effort(body):
     if isinstance(thinking, dict) and thinking.get("type") == "disabled":
         effort = effort or "none"
     return str(effort or "").lower()
+
+
+def free_memory():
+    """How many bytes of normal memory programs could still get, without swapping."""
+    try:
+        with open("/proc/meminfo") as file:
+            return next(int(line.split()[1]) << 10 for line in file if line.startswith("MemAvailable"))
+    except (OSError, StopIteration, ValueError):
+        return 0
 
 
 def template(body, **values):

@@ -350,7 +350,7 @@ def suggested(one, room):
         sizes.append({"title": title, "note": note, "file": place.split("/")[-1], "bytes": items[0]["size"], "items": items})
     if not sizes:
         raise gone
-    return {"title": one.title, "by": one.by, "repo": one.repo, "kind": one.kind, "missing": "", "best": fitting([size["bytes"] for size in sizes], room), "sizes": sizes, "name": one.name}
+    return {"title": one.title, "by": one.by, "repo": one.repo, "kind": one.kind, "missing": "", "best": 0 if one.spread else fitting([size["bytes"] for size in sizes], room), "sizes": sizes, "name": one.name}
 
 
 def summary(found):

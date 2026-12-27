@@ -178,6 +178,10 @@ ColumnLayout {
                 const other = page.how === "ready" || page.how === "writing" ? (m.settings ?? []).filter(one => one.reloads && one.key in on && on[one.key] !== one.value) : [];
                 if (other.length)
                     return "On the card now: " + other.map(one => one.title + " " + on[one.key]).join(", ") + ". What is chosen here counts from the next load.";
+                if (m.spread)
+                    return page.there ? Say.size(m.on_card ?? 0) + " of it is on the card: the chat, and the experts it uses most. The others wait in normal memory."
+                        : "It uses whatever is free on the card, at least " + Say.size(need.least ?? 0) + ". The more there is, the faster it writes. The rest of it, up to " + Say.size(need.total - need.least) + ", goes in normal memory."
+                          + (m.short > 0 ? " Now " + Say.size(m.short) + " is missing." : "");
                 const all = "With these settings it needs " + Say.size(need.total ?? 0) + " of the card, " + Say.size(need.chat ?? 0) + " of that for the chat.";
                 if (m.short > 0 && !page.there)
                     return all + " That is " + Say.size(m.short) + " more than is free now, so part of it would run from normal memory and write slower.";
