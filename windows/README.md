@@ -1,0 +1,40 @@
+# Kite on Windows
+
+The same Kite: the same window, models, settings, add-ons and address for apps.
+It needs Windows 10 (1809) or newer and an NVIDIA card with a recent driver.
+
+## Installing
+
+1. On GitHub press **Code**, then **Download ZIP**, and unpack all of it.
+2. Open **Install Kite** in the `windows` folder. Windows may warn about a file
+   from the internet; choose **More info**, then **Run anyway**.
+
+No administrator is needed. It gets a Python of its own and Qt, checks both, and
+puts Kite in the Start menu. Kite then starts by itself when you sign in. To
+update, do the same with a newer ZIP. To remove it, use **Installed apps** in
+Windows' settings; models and settings stay.
+
+In a new terminal the `kite` command works as in the main README. `kite stop`
+ends the service.
+
+## What is different
+
+- **The programs aren't locked in.** That is a feature of Kite on Linux. Kite
+  itself stores and logs nothing you say to a model on Windows either, but Windows
+  may write parts of a chat to its page file, and nothing stops an engine from
+  using the internet or the disk.
+- **Dory 2.0** needs its engine built on the PC, and for that Microsoft's C++ Build
+  Tools and NVIDIA's CUDA Toolkit, both large. When they are missing, Kite says
+  what to type to get them. The other models need neither.
+- **Other devices:** when you turn that on, Windows asks whether Kite may change
+  its firewall. It adds one rule, for private networks only.
+- Add-ons go in `%APPDATA%\Kite\addons`. Those written for Linux work, if they
+  use a release of llama.cpp or a fork of it on GitHub.
+
+## How it is made
+
+Nothing in Kite's own folders knows about Windows. `kite_windows` puts Windows'
+parts in the places of Linux' ones before Kite starts; see `put_in_place()`.
+
+`tests\run.py` runs Kite's own tests that way, and then those for the parts.
+`tests/on-linux` does it with Wine, on Linux.

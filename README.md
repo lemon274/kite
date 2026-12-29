@@ -151,6 +151,11 @@ also needs `cuda`, `cmake`, `git` and `gcc`. Everything goes to `~/.local`:
 
 `bin/install --remove` takes it away again and leaves models and settings alone.
 
+## On Windows
+
+This page is about Linux, which Kite is made for. It runs on Windows too, except
+that Windows doesn't lock the models in: see [windows/README.md](windows/README.md).
+
 ## Working on it
 
 `bin/test` runs the tests: the real service, door and sandbox, with a made-up

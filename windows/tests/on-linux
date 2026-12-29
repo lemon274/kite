@@ -1,0 +1,32 @@
+#!/usr/bin/bash
+# Runs the tests for Windows on Linux: Windows' own Python, in a Wine prefix that
+# is only for this. Without names all of them, side by side and a few at a time.
+set -euo pipefail
+source=$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")
+here=${KITE_WINE:-$HOME/.cache/kite-wine}
+version=3.14.11
+export WINEPREFIX=$here/prefix WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
+unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS "${!XDG_@}" "${!KITE_@}"     # nothing of the Kite that runs here
+if [ ! -e "$here/py/python.exe" ]; then
+  mkdir -p "$here/py"
+  curl -fsSL -o "$here/python.zip" "https://www.python.org/ftp/python/$version/python-$version-embed-amd64.zip"
+  echo "$(sed -nE 's/^set "digest=(.*)".*/\1/p' "$source/windows/Install Kite.cmd")  $here/python.zip" | sha256sum -c --quiet
+  bsdtar -xf "$here/python.zip" -C "$here/py"
+fi
+wineboot -u >/dev/null 2>&1
+run() { timeout 110 wine "$here/py/python.exe" -B -X utf8 "$source/windows/tests/run.py" "$@" </dev/null; }
+if [ $# -gt 0 ]; then run "$@"; exit; fi
+
+out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
+export -f run; export here source out
+bad=0
+for file in "$source"/tests/test_*.py "$source"/windows/tests/test_*.py; do
+  awk -v file="$(basename "$file" .py)" '
+    /^class /{name=$2; sub(/[(:].*/, "", name); count=0}
+    /^    (async )?def test_/{line=$0; sub(/.*def /, "", line); sub(/[(].*/, "", line)
+      printf "%s%s.%s.%s", (count++ % 3 ? " " : "\n"), file, name, line}
+    END{print ""}' "$file"
+done | grep . | xargs -P"${JOBS:-8}" -d'\n' -I{} bash -c '
+  if run {} >"$out/$$" 2>&1; then echo "$(grep -aE "^Ran" "$out/$$"): $(cut -c1-90 <<<"{}")"; else echo "FAILED: {}"; cat "$out/$$"; exit 1; fi' || bad=1
+[ $bad = 0 ] && echo "All of them passed."
+exit $bad
