@@ -68,10 +68,25 @@ def windows_file(pattern):
     return re.sub(r"cuda-13", f"cuda-{cuda()}", pattern)
 
 
+def again(guard, folder):
+    """Takes the add-ons that changed off the list of those that are left out. Kite looks at the time
+    of the last change for that, and Windows gives the time when the file was made in its place."""
+    try:
+        since, before = guard.stat(), guard.read_text().split("\n")
+        names = [name for name in before if (file := folder / f"{name}.py").exists() and api.changed(file) <= since.st_mtime]
+    except FileNotFoundError:       # gone in this moment, and Kite sees that by itself
+        return
+    if names != before:
+        guard.write_text("\n".join(names))
+        os.utime(guard, ns=(since.st_atime_ns, since.st_mtime_ns))
+
+
 def for_windows(load):
     """The add-ons name Linux' files and programs. This turns them into Windows'."""
-    def loaded(*values, **more):
-        kite, report = load(*values, **more)
+    def loaded(paths, guard=None, without=()):
+        if guard and guard.exists():
+            again(guard, paths.own_addons)
+        kite, report = load(paths, guard, without)
         for engine in kite.engines:
             source = engine.source
             if isinstance(source, Release):

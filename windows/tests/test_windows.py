@@ -174,6 +174,24 @@ class Fetching(unittest.IsolatedAsyncioTestCase):
             engine._fetch("a/b", commit, self.work, self.work / ".code", None)
 
 
+class Stuck(World):
+    addons = {name: f"def setup(kite): kite.setting('{name}', 'X', [1])\n" for name in ("one", "two")}
+
+    async def test_an_old_file_put_back_counts_as_changed(self):
+        guard, file = self.paths.run / "loading-addon", self.paths.own_addons / "one.py"
+        file.rename(kept := file.with_suffix(".old"))
+        file.write_text("import os; os._exit(7)\n")
+        for _ in range(2):
+            await asyncio.sleep(0.05)
+            guard.write_text("one")
+            await self.kite.reload_addons()
+            self.assertEqual([row["stuck"] for row in self.kite.report if row["own"]], [True, False])
+        await asyncio.sleep(0.05)
+        kept.replace(file)
+        await self.kite.reload_addons()
+        self.assertEqual([row["error"] for row in self.kite.report if row["own"]], ["", ""])
+
+
 class Service(World):
     models = ("dory", "small")
 
