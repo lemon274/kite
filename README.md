@@ -23,6 +23,7 @@ kite load dory-2.0@4       put one on the card, here with four loops
 kite speed dory-2.0        measure it
 kite set dory-2.0 loops 3  change a setting
 kite unload                take it off the card
+kite network on            let other devices use Kite, or off
 kite update                look for a newer llama.cpp and get it
 ```
 
@@ -86,6 +87,17 @@ A mistake in an add-on never stops Kite. What fails is left out: the whole file
 when it can't be read, one setting when a function of it fails, or one request's
 change. The reason is under Settings, and in `kite status`.
 
+## From other devices
+
+Turn on **Other devices** under Settings, or type `kite network on`. Kite then
+also answers at this PC's address on your network, which Settings shows, such as
+`http://192.168.1.20:8085/v1`. Every device there can use it without a key, and
+what they say travels unencrypted. Connections from the internet are refused. If
+this PC's firewall (ufw) is in the way, Settings shows the command that opens it.
+
+In Home Assistant, add the **llama.cpp** integration, give it that address and
+leave the key empty.
+
 ## Models larger than the card
 
 A model of many small experts, such as NemoChonk, needs only a few of them for
@@ -116,7 +128,8 @@ apps ──► door ──► engine (llama.cpp, one for each loaded model)
   Before the PC sleeps Kite takes the models off the card, since NVIDIA's driver
   would otherwise write the card's memory to `/var/tmp`.
 - Only programs of this user can use the address, and pages served from this PC
-  itself (`localhost`). Other web pages can't, unless you allow one.
+  itself (`localhost`). Other web pages can't, unless you allow one. Other
+  devices can't either, unless you turn that on.
 
 Kite connects to Hugging Face and GitHub when you look for a model or get
 something, and never otherwise.
