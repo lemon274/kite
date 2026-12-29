@@ -43,16 +43,19 @@ def wrap(command, read=(), write=(), card=False, network=False, tmp=True, env=No
 _cuda = ""
 
 
+def nvidia(*words):
+    """What NVIDIA's tool says; nothing on a PC without its driver."""
+    try:
+        return subprocess.run(["nvidia-smi", *words], capture_output=True, text=True, errors="replace", timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def cuda():
     """13 for cards since 2018 with a driver to match, 12 for the others."""
     global _cuda
     if not _cuda:
-        def ask(*words):
-            try:
-                return subprocess.run(["nvidia-smi", *words], capture_output=True, text=True, errors="replace", timeout=10).stdout
-            except (OSError, subprocess.SubprocessError):
-                return ""
-        card, driver = re.search(r"\d+\.\d+", ask("--query-gpu=compute_cap", "--format=csv,noheader")), re.search(r"CUDA[^:|]*Version\s*:\s*(\d+)", ask())
+        card, driver = re.search(r"\d+\.\d+", nvidia("--query-gpu=compute_cap", "--format=csv,noheader")), re.search(r"CUDA[^:|]*Version\s*:\s*(\d+)", nvidia())
         _cuda = "12" if card and float(card[0]) < 7.5 or driver and int(driver[1]) < 13 else "13"
     return _cuda
 
@@ -196,8 +199,8 @@ async def build(source, work, stop, tell):
     folder, card = studio(), toolkit()
     around = await asyncio.to_thread(_surroundings, folder)
     cmake, ninja = _tool("cmake.exe", folder, "CMake/bin"), _tool("ninja.exe", folder, "Ninja")
-    cap = await asyncio.to_thread(subprocess.run, ["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"], capture_output=True, text=True)
-    generation = cap.stdout.strip().splitlines()[0].replace(".", "") if cap.returncode == 0 and cap.stdout.strip() else "all-major"
+    generation = re.search(r"(\d+)\.(\d+)", await asyncio.to_thread(nvidia, "--query-gpu=compute_cap", "--format=csv,noheader"))
+    generation = generation[1] + generation[2] if generation else "all-major"
 
     async def run(*command):
         """When nothing else wants the processor. What it starts ends with it."""
