@@ -59,6 +59,19 @@ async def started(program, *words, **more):
 
 asyncio.create_subprocess_exec = started
 
+import test_troubles  # noqa: E402
+
+cancelling = test_troubles.Getting.test_cancelling_sweeps_up_after_the_engine
+
+
+async def cancelling_once_it_is_here(self):
+    """It counts on the file being quicker than the first step of the engine, which a busy PC doesn't promise."""
+    until = self.until
+    self.until = lambda true, *seconds: until(lambda: true() and all(one.what == "here" for one in self.kite.desk.all.values()), *seconds)
+    await cancelling(self)
+
+test_troubles.Getting.test_cancelling_sweeps_up_after_the_engine = cancelling_once_it_is_here
+
 LINUX_ONLY = {      # tests of what Windows does in another way; test_windows has its own for those
     "Rules.test_the_firewall": "ufw",
     "Strangers.test_the_control_socket_is_private": "a named pipe has no file mode",
