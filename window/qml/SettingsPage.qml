@@ -6,6 +6,7 @@ ColumnLayout {
     id: page
     property bool wide: false
     readonly property var settings: kite.state.settings ?? ({})
+    readonly property var network: kite.state.network ?? ({})
     readonly property var newer: kite.state.newer ?? null
     readonly property var gaps: kite.state.privacy?.gaps ?? []
     property bool looking: false
@@ -33,6 +34,20 @@ ColumnLayout {
                 Words { Layout.fillWidth: true; visible: text !== ""; text: line.note; wrapMode: Text.Wrap; font.pixelSize: 13; lineHeight: 1.15; color: Look.faint }
             }
             Row { id: right; Layout.alignment: Qt.AlignTop; spacing: 8 }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            Line {
+                title: "Other devices"
+                note: page.network.on ? "Every device on your network can use Kite, without a key. What they say travels over your network unencrypted."
+                                      : "Let other devices on your network use Kite, such as Home Assistant or a phone. Now only this PC can."
+                Toggle { checked: page.network.on ?? false; onToggled: win.ask({ "do": "change", "key": "network", "value": checked }) }
+            }
+            CopyRow { Layout.fillWidth: true; visible: !!page.network.address; label: "Address for other devices"; value: page.network.address ?? "" }
+            Words { Layout.fillWidth: true; visible: !!page.network.on && !page.network.address; wrapMode: Text.Wrap; font.pixelSize: 13; color: Look.warn; text: "This PC is on no network right now." }
+            Words { Layout.fillWidth: true; visible: !!page.network.firewall; wrapMode: Text.Wrap; font.pixelSize: 13; color: Look.warn; text: "This PC's firewall still keeps them out. Run this in a terminal to let them in:" }
+            CopyRow { Layout.fillWidth: true; visible: !!page.network.firewall; label: "Command"; value: page.network.firewall ?? "" }
         }
         Line {
             title: "Leave the card after"

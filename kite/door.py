@@ -13,7 +13,7 @@ import socket
 import sys
 import time
 
-from . import addons, http1, models
+from . import addons, http1, models, network
 from .common import Paths, Problem, where
 
 ENGINE = {"/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/messages", "/v1/embeddings", "/v1/rerank", "/v1/infill",
@@ -38,7 +38,7 @@ class Door:
         self.paths, self.tables = paths, tables
         self.kite, self.report = addons.load(paths, without=without)
         self.by_id = {one.id: one for one in self.kite.settings}
-        self.state = {"models": [], "port": 0, "origins": [], "running": {}}
+        self.state = {"models": [], "port": 0, "origins": [], "network": False, "called": [], "running": {}}
         self.asked, self.count, self.held, self.open = {}, 0, 0, 0
         self.active = {}   # request number -> (engine number, the connections to end)
         self.live = {}     # engine number -> pieces written since the last tick
@@ -96,7 +96,10 @@ class Door:
     # ----------------------------------------------------------- who may ask
 
     def is_ours(self, peer):
-        """Only this user's programs. Linux lists who owns each connection."""
+        """Only this user's programs, which Linux lists as the owners of their
+        connections. Other devices too when the user wants that, but never the internet."""
+        if self.state["network"]:
+            return network.near(peer[0])
         if self.tables is None:
             return True
         ours = f":{self.state['port']:04X}".encode()
@@ -116,8 +119,12 @@ class Door:
         """Refuses web pages. Gives the headers a local page or app needs."""
         host = headers.get("host", "").lower()
         port = self.state["port"]
-        if host not in (f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"):
-            raise http1.Bad(403, f"Kite only answers at http://127.0.0.1:{port}")
+        name = host.removesuffix(f":{port}") if host.endswith(f":{port}") else ""
+        # A web page can give a name of its own this PC's address, but it can't be a bare address.
+        near = re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", name) or name in self.state["called"]
+        if name not in ("127.0.0.1", "localhost", "[::1]") and not (name and near and self.state["network"]):
+            raise http1.Bad(403, "Kite only answers this PC. To let other devices use it, turn on Other devices in its settings." if near
+                            else f"Kite only answers at http://127.0.0.1:{port}")
         origin = headers.get("origin")
         if origin is None:
             if headers.get("sec-fetch-site", "none") not in ("none", "same-origin"):

@@ -21,6 +21,7 @@ kite speed NAME          measure how fast it writes
 kite add WHAT            get a model: dory-2.0, glimmer-1.5 or a Hugging Face link
 kite remove NAME         delete a model's file, or cancel getting it
 kite set NAME KEY VALUE  change a setting, as in: kite set dory-2.0 loops 4
+kite network on          let other devices use Kite; off stops it
 kite status              what is going on (--json for everything)
 kite reload              read the add-ons again
 kite update              look for a newer llama.cpp and get it
@@ -122,9 +123,9 @@ def main(arguments):
         return run()
     if what in ("open", "window"):
         return window(rest)
-    if what not in ("list", "load", "unload", "speed", "add", "remove", "set", "status", "reload", "update"):
+    if what not in ("list", "load", "unload", "speed", "add", "remove", "set", "network", "status", "reload", "update"):
         raise SystemExit(f"Kite doesn't know “{what}”.\n\n{HELP}")
-    if len(rest) < {"load": 1, "speed": 1, "add": 1, "remove": 1, "set": 3}.get(what, 0):
+    if len(rest) < {"load": 1, "speed": 1, "add": 1, "remove": 1, "set": 3}.get(what, 0) or what == "network" and rest not in ([], ["on"], ["off"]):
         raise SystemExit(HELP)
     line = Line()
     if what in ("list", "status"):
@@ -139,7 +140,10 @@ def main(arguments):
         if not state["models"] and not state["getting"]:
             print("No models yet. Try: kite add dory-2.0")
         if what == "status":
-            print(f"\nAddress  {state['address']}\nCard     {gb(state['card']['free'])} of {gb(state['card']['total'])} free")
+            print(f"\nAddress  {state['address']}")
+            if state["network"]["on"]:
+                print(f"Others   {state['network']['address'] or 'this PC is on no network'}")
+            print(f"Card     {gb(state['card']['free'])} of {gb(state['card']['total'])} free")
             for trouble in state["troubles"]:
                 print(f"\n{trouble['title']}\n{trouble['text']}")
             for one in state["addons"]:
@@ -200,6 +204,15 @@ def main(arguments):
     elif what == "set":
         line.ask(do="set", model=name_and_choices(line, rest[0])[0], key=rest[1], value=" ".join(rest[2:]))
         print("Done.")
+    elif what == "network":
+        if rest:
+            line.ask(do="change", key="network", value=rest == ["on"])
+        found = line.ask(do="state")["network"]
+        if not found["on"]:
+            return print("Only this PC can use Kite.")
+        print(f"Other devices can use Kite at {found['address']}" if found["address"] else "Other devices may use Kite, but this PC is on no network.")
+        if found["firewall"]:
+            print(f"This PC's firewall still keeps them out. To let them in:\n  {found['firewall']}")
     elif what == "reload":
         for one in line.ask(do="reload"):
             print(f"{one['name']:16} {one['error'] or 'on'}")

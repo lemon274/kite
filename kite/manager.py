@@ -12,7 +12,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import PORT, VERSION, addons, engines, getting, hub, memory, sandbox
+from . import PORT, VERSION, addons, engines, getting, hub, memory, network, sandbox
 from .addons import Git, Release
 from .card import Card, program
 from .common import Paths, Problem, gb, read_json, told, where, write_json
@@ -33,7 +33,7 @@ class Manager:
         self.paths.make()
         self.port = port or int(os.environ.get("KITE_PORT", PORT))
         saved = read_json(self.paths.settings, {})
-        self.settings = {"quiet": "15", "folders": [], "free_card": False, "origins": [], "models": {}, "engines": {}, "before": {}, "last": ""}
+        self.settings = {"quiet": "15", "folders": [], "free_card": False, "network": False, "origins": [], "models": {}, "engines": {}, "before": {}, "last": ""}
         self.settings.update({key: value for key, value in saved.items() if key in self.settings and isinstance(value, type(self.settings[key]))})
         self.facts = {"speeds": {}, "loads": {}, **read_json(self.paths.data / "facts.json", {})}
         self.kite, self.report = addons.load(self.paths, self.paths.run / "loading-addon")
@@ -48,6 +48,7 @@ class Manager:
         self.switches, self.removed, self.found, self.newer = collections.deque(maxlen=8), {}, {}, None
         self.watchers, self.told, self.flush, self.inner = set(), "", None, collections.deque(maxlen=20)
         self.door = self.door_writer = self.listening = None
+        self.wide = False          # whether it listens to other devices too
         self.door_state, self.port_trouble, self.asleep, self.ending = "", "", False, False
         self.measured, self.sleep_guard, self.warned = {}, None, 0.0
         self.sandbox_trouble, self.idle = "", set()
@@ -111,18 +112,27 @@ class Manager:
     # ----------------------------------------------------------------- the door
 
     async def _keep_port(self):
+        patience = 0
         while not self.ending:
+            if self.listening and self.wide != self.settings["network"]:
+                self.listening.close()
+                self.listening, patience = None, 20    # Linux may need a moment to free the port
             if self.listening is None:
+                self.wide = self.settings["network"]
                 listening = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 try:
                     listening.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                    listening.bind(("127.0.0.1", self.port))
+                    listening.bind(("0.0.0.0" if self.wide else "127.0.0.1", self.port))
                     listening.listen(256)
                     listening.setblocking(False)
                     self.listening, self.port_trouble = listening, ""
                     self.port = listening.getsockname()[1]
                 except OSError:
                     listening.close()
+                    if patience:
+                        patience -= 1
+                        await asyncio.sleep(0.1)
+                        continue
                     if not self.port_trouble:
                         self.port_trouble = f"Another program is using port {self.port}, so apps can't reach Kite. Kite takes over when it is free."
                         self.changed()
@@ -140,7 +150,7 @@ class Manager:
             self.door = self.door_writer = None
             self._door_gone()
             self.changed()
-            if not self.ending and time.monotonic() - began < 5:
+            if not self.ending and time.monotonic() - began < 5 and self.wide == self.settings["network"]:
                 await asyncio.sleep(2)
 
     async def _open_door(self):
@@ -194,7 +204,7 @@ class Manager:
             options = {one.key: one.labels(model) for one in settings if one.args or one.request}
             names = [f"{model.name}@{plain(label)}" for one in settings if one.names for label in one.labels(model)]
             rows.append({"id": model.id, "name": model.name, "also": model.also, "options": options, "names": names})
-        self.to_door(state={"models": rows, "port": self.port, "origins": self.settings["origins"]})
+        self.to_door(state={"models": rows, "port": self.port, "origins": self.settings["origins"], "network": self.wide, "called": network.names()})
 
     def _heard(self, message):
         if "ask" in message:
@@ -890,6 +900,10 @@ class Manager:
                 self._rest(one)
         elif key == "free_card":
             self.settings["free_card"] = bool(value)
+        elif key == "network":
+            if self.settings["network"] != bool(value):
+                self.settings["network"] = bool(value)
+                self.close_door()      # the next one listens where it should
         elif key == "folder_add":
             folder = Path(str(value)).expanduser()
             if not folder.is_dir():
@@ -962,7 +976,7 @@ class Manager:
     def state(self):
         models = [self._model(model) for model in self.models()]     # first, since this finds mistakes in add-ons
         return {
-            "version": VERSION, "address": f"http://127.0.0.1:{self.port}/v1", "port": self.port, "open": self.door_state == "open",
+            "version": VERSION, "address": f"http://127.0.0.1:{self.port}/v1", "port": self.port, "open": self.door_state == "open", "network": self._network(),
             "card": {"name": self.card.name.replace("NVIDIA ", "").replace("GeForce ", ""), "total": self.card.total, "free": self.card.free, "ours": self._ours(),
                      "others": [{"name": name, "used": used} for name, used in self._others()]},
             "models": models,
@@ -979,6 +993,10 @@ class Manager:
             "addons": [{**row, "error": row["error"] or self.kite.wrong.get(row["name"], "")} for row in self.report], "addon_folder": str(self.paths.own_addons),
             "privacy": self._privacy(),
         }
+
+    def _network(self):
+        here = network.address() if self.settings["network"] else ""
+        return {"on": self.settings["network"], "address": f"http://{here}:{self.port}/v1" if here else "", "firewall": network.opening(self.port, here) if here else ""}
 
     def _our_pids(self):
         return set().union(*(one.pids() for one in self.running.values()))
