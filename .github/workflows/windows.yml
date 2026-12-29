@@ -16,6 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        time: [1, 2, 3]       # what depends on the moment doesn't show every time
         part: [test_core test_network test_spread test_windows, test_service, test_troubles.AtOnce, test_troubles.Getting, test_troubles.Stuck test_troubles.Reading test_troubles.Names test_troubles.Mistakes test_troubles.Odd test_troubles.WithoutEngine test_troubles.OwnEngine]
     runs-on: windows-2025
     timeout-minutes: 15

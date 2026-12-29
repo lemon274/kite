@@ -73,7 +73,7 @@ def again(guard, folder):
     of the last change for that, and Windows gives the time when the file was made in its place."""
     try:
         since, before = guard.stat(), guard.read_text().split("\n")
-        names = [name for name in before if (file := folder / f"{name}.py").exists() and api.changed(file) <= since.st_mtime]
+        names = [name for name in before if (file := folder / f"{name}.py").exists() and api.changed(file) <= since.st_mtime_ns]
     except FileNotFoundError:       # gone in this moment, and Kite sees that by itself
         return
     if names != before:

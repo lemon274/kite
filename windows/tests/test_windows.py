@@ -42,6 +42,13 @@ class Pieces(unittest.TestCase):
         self.assertEqual({one.source.program for one in kite.engines}, {"llama-server.exe"})
         self.assertGreater(addons.free_memory(), 1 << 28)
 
+    def test_when_a_file_changed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for i in range(200):       # to the last digit, as the next file may come in the same moment
+                (file := Path(folder) / f"{i}").write_text("x")
+                (after := Path(folder) / f"{i}-after").write_text("x")
+                self.assertLessEqual(api.changed(file), after.stat().st_mtime_ns)
+
     def test_its_own_places(self):
         root = os.environ.pop("KITE_ROOT", None)
         try:
@@ -248,6 +255,9 @@ class Service(World):
         with socket.socket() as other:       # nor can another program take the port
             other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             self.assertRaises(OSError, other.bind, ("127.0.0.1", real))
+
+    async def test_it_says_that_the_card_is_full_right_after_the_pc_started(self):
+        self.assertGreater(0 - self.kite.warned, 600)
 
     async def test_a_crash_has_its_number(self):
         await self.chat("dory-2.0")
