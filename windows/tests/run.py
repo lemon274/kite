@@ -58,6 +58,7 @@ LINUX_ONLY = {      # tests of what Windows does in another way; test_windows ha
     "Rules.test_the_firewall": "ufw",
     "Strangers.test_the_control_socket_is_private": "a named pipe has no file mode",
     "Trouble.test_sleep": "looks in /proc",
+    "AtOnce.test_unloading_at_any_moment_of_a_start": "looks in /proc",
     "Reading.test_an_old_file_put_back_counts_as_changed": "renames one file over another, which Windows doesn't",
 }
 

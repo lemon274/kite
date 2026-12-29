@@ -220,6 +220,28 @@ class Service(World):
         await self.until(lambda: self.kite.door_state == "open" and self.kite.door)
         self.assertEqual((await self.chat("dory-2.0"))[0], 200)
 
+    async def test_unloading_at_any_moment_of_a_start(self):
+        started, usual = [], subprocess.Popen.__init__
+
+        def init(one, words, *values, **more):
+            usual(one, words, *values, **more)
+            if "llama-server" in str(words):
+                started.append(one)
+        subprocess.Popen.__init__ = init
+        self.addCleanup(setattr, subprocess.Popen, "__init__", usual)
+        model = self.kite.model("tiny-thinker-1b")
+        for i in range(14):
+            loading = asyncio.create_task(self.kite.ready(model))
+            await asyncio.sleep(i * 0.01)
+            await asyncio.wait_for(self.kite.unload(), 5)
+            await asyncio.wait([loading])
+            loading.exception()
+            await asyncio.wait_for(self.kite.unload(), 5)
+            self.assertEqual(self.kite.running, {}, i)
+        await asyncio.sleep(0.2)
+        self.assertTrue(started)
+        self.assertEqual([one.pid for one in started if one.poll() is None], [])
+
     async def test_other_users_cant_use_it(self):
         real = self.kite.port
         self.assertEqual((await self.ask("/v1/models", method="GET"))[0], 200)
