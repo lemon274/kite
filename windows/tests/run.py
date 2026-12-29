@@ -2,8 +2,12 @@
 those for the parts themselves. For Windows' Python: python tests\\run.py [names]"""
 
 import asyncio
+import ctypes
+import io
+import msvcrt
 import sys
 import unittest
+from ctypes import wintypes
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -24,6 +28,17 @@ for linux, windows in ((' s = socket.socket(socket.AF_UNIX); s.bind(flag("--host
                        ("    said = body.decode", '    if headers.get("authorization") != "Bearer " + os.environ["LLAMA_API_KEY"]: return answer({"error": "no key"}, "401 Unauthorized")\n    del headers["authorization"]\n    said = body.decode')):
     assert world.ENGINE.count(linux) == 1, linux
     world.ENGINE = world.ENGINE.replace(linux, windows)
+
+
+class Pretended(io.FileIO):
+    """The pretended models are many gigabytes, and take that much of the disk here unless Windows is told."""
+
+    def truncate(self, size):
+        kernel, file = ctypes.WinDLL("kernel32"), wintypes.HANDLE(msvcrt.get_osfhandle(self.fileno()))
+        assert kernel.DeviceIoControl(file, 0x900C4, None, 0, None, 0, ctypes.byref(wintypes.DWORD()), None)
+        assert kernel.SetFilePointerEx(file, ctypes.c_longlong(size), None, 0) and kernel.SetEndOfFile(file)
+
+world.open = Pretended
 usual = engine.Running.line
 engine.Running.line = lambda self: [python(), "-B", "-X", "utf8", *usual(self)] if not usual(self)[0].endswith(".exe") else usual(self)
 

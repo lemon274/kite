@@ -105,8 +105,8 @@ def path_entry(add):
 
 
 def install():
-    if sys.getwindowsversion().build < 17763:
-        raise SystemExit("Kite needs Windows 10 (version 1809) or newer.")
+    if sys.getwindowsversion().build < 22000:
+        raise SystemExit("Kite needs Windows 11.")
     if os.environ.get("PROCESSOR_ARCHITECTURE", "AMD64") != "AMD64":
         raise SystemExit("Kite needs a PC with an Intel or AMD processor.")
     if not shutil.which("nvidia-smi"):

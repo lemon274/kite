@@ -16,6 +16,8 @@ kernel.CreateJobObjectW.restype, kernel.CreateJobObjectW.argtypes = HANDLE, [LPV
 kernel.SetInformationJobObject.argtypes = [HANDLE, c_int, LPVOID, DWORD]
 kernel.AssignProcessToJobObject.argtypes = [HANDLE, HANDLE]
 kernel.QueryFullProcessImageNameW.argtypes = [HANDLE, DWORD, c_wchar_p, POINTER(DWORD)]
+kernel.CreateFileW.restype, kernel.CreateFileW.argtypes = HANDLE, [LPCWSTR, DWORD, DWORD, LPVOID, DWORD, DWORD, HANDLE]
+kernel.GetFileInformationByHandleEx.argtypes = [HANDLE, c_int, LPVOID, DWORD]
 kernel.ProcessIdToSessionId.argtypes = [DWORD, POINTER(DWORD)]
 
 
@@ -59,6 +61,20 @@ def path_of(pid):
         return text.value if kernel.QueryFullProcessImageNameW(one, 0, text, byref(size)) else ""
     finally:
         kernel.CloseHandle(one)
+
+
+def changed(path):
+    """When the file, its name or its place last changed, in seconds since 1970."""
+    times = (c_longlong * 5)()       # made, read, written, changed, and what kind of file it is
+    file = kernel.CreateFileW(str(path), 0x80, 7, None, 3, 0, None)       # only to read about it
+    if file == HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not kernel.GetFileInformationByHandleEx(file, 0, times, ctypes.sizeof(times)):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel.CloseHandle(file)
+    return times[3] / 1e7 - 11644473600
 
 
 def session(pid=None):

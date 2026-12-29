@@ -7,17 +7,17 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: windows-${{ github.ref }}
+  group: windows-11-${{ github.ref }}
   cancel-in-progress: true
 
+# Windows Server 2025 is Windows 11 24H2 underneath, and the nearest that GitHub has for Intel and AMD.
 jobs:
   tests:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
         part: [test_core test_network test_spread test_windows, test_service, test_troubles.AtOnce, test_troubles.Getting, test_troubles.Stuck test_troubles.Reading test_troubles.Names test_troubles.Mistakes test_troubles.Odd test_troubles.WithoutEngine test_troubles.OwnEngine]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2025
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -26,11 +26,7 @@ jobs:
       - run: python -B -X utf8 windows/tests/run.py ${{ matrix.part }}
 
   real:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, windows-2025]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2025
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -39,10 +35,10 @@ jobs:
       - run: python -B -X utf8 windows/tests/on_github.py real
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "window-${{ matrix.os }}", path: "D:/shots/*", if-no-files-found: ignore}
+        with: {name: window, path: "D:/shots/*", if-no-files-found: ignore}
 
   dory:
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4

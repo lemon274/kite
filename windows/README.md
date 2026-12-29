@@ -1,7 +1,7 @@
 # Kite on Windows
 
 The same Kite: the same window, models, settings, add-ons and address for apps.
-It needs Windows 10 (1809) or newer and an NVIDIA card with a recent driver.
+It needs Windows 11 and an NVIDIA card with a recent driver.
 
 **Not tried on a PC with an NVIDIA card yet.** What GitHub's Windows machines can
 check without one is checked there, on every change: see the Actions page.
