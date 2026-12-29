@@ -6,6 +6,7 @@ import ctypes
 import io
 import msvcrt
 import sys
+import time
 import unittest
 from ctypes import wintypes
 from pathlib import Path
@@ -32,6 +33,10 @@ for linux, windows in ((' s = socket.socket(socket.AF_UNIX); s.bind(flag("--host
 
 class Pretended(io.FileIO):
     """The pretended models are many gigabytes, and take that much of the disk here unless Windows is told."""
+
+    def __init__(self, *about):
+        time.sleep(0.02)          # Windows' clock for files has steps, and the oldest one keeps the plain name
+        super().__init__(*about)
 
     def truncate(self, size):
         kernel, file = ctypes.WinDLL("kernel32"), wintypes.HANDLE(msvcrt.get_osfhandle(self.fileno()))
