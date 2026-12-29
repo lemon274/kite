@@ -1,0 +1,51 @@
+name: Windows
+on:
+  push:
+    branches: [windows, main]
+    paths: ["windows/**", "kite/**", "addons/**", "window/qml/**", "share/**", "tests/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        part: [test_core test_network test_spread test_windows, test_service, test_troubles.AtOnce, test_troubles.Getting, test_troubles.Stuck test_troubles.Reading test_troubles.Names test_troubles.Mistakes test_troubles.Odd test_troubles.WithoutEngine test_troubles.OwnEngine]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.14"}
+      - run: python -B -X utf8 windows/tests/run.py ${{ matrix.part }}
+
+  real:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.14"}
+      - run: python -B -X utf8 windows/tests/on_github.py real
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "window-${{ matrix.os }}", path: "D:/shots/*", if-no-files-found: ignore}
+
+  dory:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.14"}
+      - run: python -B -X utf8 windows/tests/on_github.py dory
