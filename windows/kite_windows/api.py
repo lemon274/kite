@@ -64,7 +64,7 @@ def path_of(pid):
 
 
 def changed(path):
-    """When the file, its name or its place last changed, in seconds since 1970."""
+    """When the file, its name or its place last changed, in nanoseconds since 1970."""
     times = (c_longlong * 5)()       # made, read, written, changed, and what kind of file it is
     file = kernel.CreateFileW(str(path), 0x80, 7, None, 3, 0, None)       # only to read about it
     if file == HANDLE(-1).value:
@@ -74,7 +74,7 @@ def changed(path):
             raise ctypes.WinError(ctypes.get_last_error())
     finally:
         kernel.CloseHandle(file)
-    return times[3] / 1e7 - 11644473600
+    return (times[3] - 116444736000000000) * 100
 
 
 def session(pid=None):
