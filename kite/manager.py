@@ -50,7 +50,7 @@ class Manager:
         self.door = self.door_writer = self.listening = None
         self.wide = False          # whether it listens to other devices too
         self.door_state, self.port_trouble, self.asleep, self.ending = "", "", False, False
-        self.measured, self.sleep_guard, self.warned = {}, None, 0.0
+        self.measured, self.sleep_guard, self.warned = {}, None, float("-inf")
         self.sandbox_trouble, self.idle = "", set()
         self.reading, self.reads = None, asyncio.Lock()
 

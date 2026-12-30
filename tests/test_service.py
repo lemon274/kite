@@ -4,9 +4,10 @@ import asyncio
 import json
 import os
 import time
+import types
 import unittest
 
-from world import GB, World
+from world import GB, World, manager_module
 
 from kite import control
 
@@ -250,6 +251,14 @@ class Trouble(World):
         await self.kite.unload()
         self.assertIn("stopped", (await asking)[1]["error"]["message"])
         self.assertEqual((self.kite.running, self.kite.troubles), ({}, {}))
+
+    async def test_it_says_so_right_after_the_pc_started_too(self):
+        begun = time.monotonic()
+        manager_module.time = types.SimpleNamespace(**{**vars(time), "monotonic": lambda: time.monotonic() - begun + 30})
+        self.addCleanup(setattr, manager_module, "time", time)
+        self.card.others = [(os.getpid(), 12 * GB)]
+        self.assertEqual((await self.chat("dory-2.0"))[0], 503)
+        self.assertEqual(len(self.told), 1)
 
     async def test_the_card_is_taken(self):
         self.card.others = [(os.getpid(), 12 * GB)]

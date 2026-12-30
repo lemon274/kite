@@ -28,7 +28,6 @@ class Manager(manager.Manager):
         super().__init__(*values, **more)
         self.card.manager = self
         self.power = None
-        self.warned = float("-inf")       # with 0 it says nothing in the first ten minutes after the PC started
 
     async def _open_door(self):
         """Runs until the door ends. It is a program of its own here too, so an
