@@ -3,6 +3,8 @@
 //
 //   pi install git:github.com/lemon274/kite
 //
+// or put only this file into ~/.pi/agent/extensions.
+//
 // With Kite on another PC, tell pi where: KITE_URL=http://192.168.1.20:8085/v1
 
 import { execFile } from "node:child_process";

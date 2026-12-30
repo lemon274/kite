@@ -155,12 +155,20 @@ also needs `cuda`, `cmake`, `git` and `gcc`. Everything goes to `~/.local`:
 
 ## With pi
 
-[pi](https://pi.dev) gets all of Kite's models with one line, on Linux and Windows:
+[pi](https://pi.dev) gets all of Kite's models with one line. It goes into a
+terminal, not into pi itself. On Linux:
 
 ```
 pi install git:github.com/lemon274/kite
 ```
 
+On Windows, in PowerShell:
+
+```
+mkdir -Force "$HOME\.pi\agent\extensions" | Out-Null; irm https://raw.githubusercontent.com/lemon274/kite/main/extensions/kite.ts -OutFile "$HOME\.pi\agent\extensions\kite.ts"
+```
+
+pi's own `/login` isn't needed, and its llama.cpp entry is for another program.
 Start pi again and choose one with `/model`. Each comes with the context, thinking
 and pictures it has in Kite, and what you add to Kite later is there the next time
 pi starts. pi needs room to work: give the model a context of 64K or more in Kite if
