@@ -116,7 +116,9 @@ def real():
     around = {**os.environ, "PI_CODING_AGENT_DIR": str(home), "PI_OFFLINE": "1"}
     run("cmd.exe", "/d", "/c", "npm", "install", "--silent", "--ignore-scripts", "--prefix", home / "program", "@earendil-works/pi-coding-agent@1.12.0", seconds=240)
     pi = ["cmd.exe", "/d", "/c", home / "program/node_modules/.bin/pi.cmd"]
-    run(*pi, "install", SOURCE, env=around)
+    line = (SOURCE / "README.md").read_text(encoding="utf-8").split("in PowerShell:\n\n```\n")[1].split("\n")[0]
+    line = line.replace("/main/", f"/{os.environ['GITHUB_SHA']}/").replace(r"$HOME\.pi\agent", str(home))       # as it is in this version
+    run("powershell", "-NoProfile", "-Command", line)
     true(name in run(*pi, "--list-models", env=around), "it lists them")
     true(run(*pi, "--model", f"kite/{name}", "--no-session", "--no-tools", "-p", "What is the capital of France?", env=around, seconds=240).strip(), "and gets an answer")
 

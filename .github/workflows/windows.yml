@@ -2,7 +2,7 @@ name: Windows
 on:
   push:
     branches: [windows, main]
-    paths: ["windows/**", "kite/**", "addons/**", "window/qml/**", "share/**", "tests/**", "pi/**", "package.json", ".github/workflows/windows.yml"]
+    paths: ["windows/**", "kite/**", "addons/**", "window/qml/**", "share/**", "tests/**", "extensions/**", "README.md", ".github/workflows/windows.yml"]
   workflow_dispatch:
 permissions:
   contents: read

@@ -1,6 +1,0 @@
-{
-  "name": "kite-for-pi",
-  "private": true,
-  "description": "Kite's models in pi. This file is only for pi; Kite itself doesn't need it.",
-  "pi": { "extensions": ["./pi/kite.ts"] }
-}
