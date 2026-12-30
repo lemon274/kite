@@ -10,7 +10,7 @@ T.Switch {
         width: 42
         height: 24
         radius: 12
-        color: control.checked ? Look.accent : control.hovered ? "#444853" : Look.edge
+        color: control.checked ? Look.accent : control.hovered ? Look.edgeOver : Look.edge
         Rectangle {
             x: control.checked ? parent.width - width - 3 : 3
             anchors.verticalCenter: parent.verticalCenter

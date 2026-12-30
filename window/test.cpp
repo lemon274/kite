@@ -258,6 +258,77 @@ private slots:
         }
     }
 
+    void whatIsHereCanBeOpened() {
+        open("ready", 1080, 1600);
+        QVariantMap next = state("ready");
+        QVariantList suggestions = next["suggestions"].toList();
+        QVariantMap second = suggestions[1].toMap();
+        second["have"] = true;
+        suggestions[1] = second;
+        next["suggestions"] = suggestions;
+        kite->show(next);
+        window->setProperty("open", "add");
+        QTest::qWait(30);
+        click("Open");
+        QCOMPARE(shown(), "g");
+    }
+
+    void aFullDiskIsSaidBeforehand() {
+        open("empty", 1080, 1200);                      // there is room for 4 GB
+        kite->value = {{"repo", "a/b"}, {"title", "B"}, {"by", "a"}, {"best", 0}, {"sizes", QVariantList{QVariantMap{{"title", "Big"}, {"note", ""}, {"text", "9 GB"}, {"file", "big.gguf"}, {"main", true}, {"all", 9e9}}, QVariantMap{{"title", "Small"}, {"note", ""}, {"text", "2 GB"}, {"file", "small.gguf"}, {"main", true}, {"all", 2e9}}}}};
+        click("Other sizes");
+        int said = 0;
+        each(window->contentItem(), [&](QQuickItem *item) { said += item->property("text").toString() == "The disk has no room for it."; });
+        QCOMPARE(said, 1);
+    }
+
+    void aSearchSaysHowOftenEachIsUsed() {
+        open("empty", 1080, 1200);
+        kite->value = {{"list", QVariantList{QVariantMap{{"repo", "a/popular"}, {"downloads", 1234567}}, QVariantMap{{"repo", "b/new"}, {"downloads", 12}}}}};
+        click("Other sizes");
+        QVERIFY(says("1.2M downloads") && says("12 downloads"));
+        kite->value = {{"repo", "a/popular"}, {"title", "Popular"}, {"by", "a"}, {"best", 0}, {"sizes", QVariantList{}}};
+        click("a/popular");
+        QCOMPARE(kite->asked.last()["text"].toString(), "a/popular");
+    }
+
+    void whatAClickDoesIsSaid() {
+        open("ready", 1080, 1800);
+        QVERIFY(says("About 24,600 words. How much of a chat it can remember. Longer takes more of the card. Changing it loads the model again."));
+        QVERIFY(says("GB of the card"));
+        window->setProperty("open", "g");
+        QTest::qWait(30);
+        QVERIFY(says("Not on the card. It loads by itself when an app asks for it. Dory 2.0 leaves the card for it then."));
+        QVERIFY(says("About 24,600 words. How much of a chat it can remember. Longer takes more of the card."));
+        QVERIFY(says("30B, by Meta, 14.6 GB, INT4-Q4_K, can look at pictures"));
+    }
+
+    void theKeyIsForOtherDevices() {
+        open("settings", 1080, 1800);
+        const QString key = state("settings")["network"].toMap()["key"].toString();
+        QVERIFY(!says(key));                            // covered up on a model's page
+        QVERIFY(says("Key for other devices"));
+        window->setProperty("open", "settings");
+        QTest::qWait(30);
+        QVERIFY(says(key));
+        click("Another key");
+        QCOMPARE(kite->asked.last()["value"].toString(), "new");
+    }
+
+    void lightAndDark() {
+        open("ready", 1080, 900);
+        const auto light = [this] { return window->color().lightnessF() > 0.5; };
+        QVariantMap next = state("ready"), settings = next["settings"].toMap();
+        for (const QString &look : {QString("light"), QString("dark"), QString("light")}) {
+            settings["look"] = look;
+            next["settings"] = settings;
+            kite->show(next);
+            QCOMPARE(light(), look == "light");
+        }
+        kite->show({});                                 // the service is away for a moment
+        QVERIFY(light());
+    }
+
     void everyChoiceCanBeSeen() {
         open("long", 1080, 4000);
         click("More");

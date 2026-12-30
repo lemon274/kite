@@ -32,7 +32,7 @@ def parse_head(data):
         if not colon or not TOKEN.match(name):
             raise Bad(400, "This request has a broken header.")
         key = name.lower().decode()
-        if key in headers and key in ("host", "content-length", "transfer-encoding", "origin", "content-type"):
+        if key in headers and key in ("host", "content-length", "transfer-encoding", "origin", "content-type", "authorization", "x-api-key"):
             raise Bad(400, f"This request has {key} twice.")
         headers[key] = value.strip().decode("latin-1")
     return [part.decode("latin-1") for part in first], headers

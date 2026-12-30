@@ -6,6 +6,7 @@ T.AbstractButton {
     id: row
     property string label: ""
     property string value: ""
+    property bool secret: false
     property bool done: false
     implicitHeight: words.implicitHeight + 14
     focusPolicy: Qt.StrongFocus
@@ -22,11 +23,12 @@ T.AbstractButton {
             Words { text: row.label; font.pixelSize: 12; color: Look.faint }
             Text {
                 width: parent.width
-                text: row.value
+                text: row.secret ? "•".repeat(12) : row.value
                 textFormat: Text.PlainText
                 renderType: Look.letters
                 font.family: Look.mono
                 font.pixelSize: 14
+                font.features: { "calt": 0, "liga": 0 }     // -- and // stay two signs, as they are typed
                 color: Look.ink
                 wrapMode: Text.WrapAnywhere
             }

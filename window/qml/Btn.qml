@@ -37,7 +37,7 @@ T.Button {
     }
     background: Rectangle {
         radius: Look.tight
-        color: control.kind === "strong" ? (control.down ? "#c9ccd4" : control.hovered ? "#ffffff" : Look.ink)
+        color: control.kind === "strong" ? (control.down ? Look.inkDown : control.hovered ? Look.inkOver : Look.ink)
              : control.down ? Look.edge : control.hovered ? Look.hover : control.kind === "quiet" ? "transparent" : Look.raised
         Ring { visible: control.visualFocus }
     }

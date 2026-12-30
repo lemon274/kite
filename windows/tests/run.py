@@ -54,7 +54,7 @@ start_program = asyncio.create_subprocess_exec
 async def started(program, *words, **more):
     if program == "/usr/bin/python3":
         place = f"import sys; sys.path[:0] = {sys.path[:4]!r}; from kite_windows import put_in_place; put_in_place()\n"
-        program, words = python(), [place + word.replace("from kite import cli; cli.main", "from kite_windows.__main__ import main; main") if "sys.path" in word else word for word in words]
+        program, words = python(), ["-X", "utf8"] + [place + word.replace("from kite import cli; cli.main", "from kite_windows.__main__ import main; main") if "sys.path" in word else word for word in words]
     return await start_program(program, *words, **more)
 
 asyncio.create_subprocess_exec = started

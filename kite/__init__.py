@@ -2,3 +2,4 @@
 
 VERSION = "1.0"
 PORT = 8085
+HOME = "lemon274/kite"   # on GitHub

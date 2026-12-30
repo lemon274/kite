@@ -6,19 +6,21 @@ import collections
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
 import time
 from pathlib import Path
 
-from . import PORT, VERSION, addons, engines, getting, hub, memory, network, sandbox
+from . import HOME, PORT, VERSION, addons, engines, getting, hub, memory, network, sandbox
 from .addons import Git, Release
 from .card import Card, program
 from .common import Paths, Problem, gb, read_json, told, where, write_json
 from .models import Library, plain
 
 BIG = 1 << 30       # another program with this much of the card "has" it
+LOOKS = {"": "Like the desktop", "light": "Light", "dark": "Dark"}
 QUIET = {"5": "5 minutes", "15": "15 minutes", "60": "1 hour", "0": "Never"}
 
 
@@ -33,7 +35,7 @@ class Manager:
         self.paths.make()
         self.port = port or int(os.environ.get("KITE_PORT", PORT))
         saved = read_json(self.paths.settings, {})
-        self.settings = {"quiet": "15", "folders": [], "free_card": False, "network": False, "origins": [], "models": {}, "engines": {}, "before": {}, "last": ""}
+        self.settings = {"quiet": "15", "folders": [], "free_card": False, "network": False, "key": "", "look": "", "origins": [], "models": {}, "engines": {}, "before": {}, "last": ""}
         self.settings.update({key: value for key, value in saved.items() if key in self.settings and isinstance(value, type(self.settings[key]))})
         self.facts = {"speeds": {}, "loads": {}, **read_json(self.paths.data / "facts.json", {})}
         self.kite, self.report = addons.load(self.paths, self.paths.run / "loading-addon")
@@ -53,6 +55,8 @@ class Manager:
         self.measured, self.sleep_guard, self.warned = {}, None, float("-inf")
         self.sandbox_trouble, self.idle = "", set()
         self.reading, self.reads = None, asyncio.Lock()
+        self.used, self.needs = {}, {}     # model -> the time of its last request; what each choice was reckoned to need
+        self.pc, self.kite_newer = {"memory": None, "disk": None}, None
 
     # -------------------------------------------------------------- starting
 
@@ -90,8 +94,32 @@ class Manager:
     async def scan(self):
         self.library.folders = self._folders()
         await asyncio.to_thread(self.library.scan, self.kite.suggestions)
+        self.needs.clear()
+        await self.look_at_pc()
         self.tell_door()
         self.changed()
+
+    async def look_at_pc(self):
+        """Its normal memory and its disk, which Kite's models fill as well as the card."""
+        pids, coming = self._our_pids(), [(self.desk.place(item), item["size"]) for one in self.desk.all.values() for item in one.items]
+
+        def size(file):
+            try:
+                return file.stat().st_size
+            except OSError:            # gone, or not there yet
+                return 0
+
+        def look():
+            disk = shutil.disk_usage(self.paths.models)
+            missing = sum(max(0, all_ - size(file) - size(file.with_name(file.name + ".part"))) for file, all_ in dict(coming).items())
+            total, free = memory.all_of_it(), addons.free_memory()
+            return {"memory": {"total": total, "free": free, "ours": memory.held(pids)} if total and free else None,
+                    # `room` is what a new download may take: some stays free, and those under way need theirs.
+                    "disk": {"total": disk.total, "free": disk.free, "models": sum(map(size, self.paths.models.rglob("*.gguf*"))), "spare": hub.SPARE, "room": max(0, disk.free - hub.SPARE - missing)}}
+        try:
+            self.pc = await asyncio.to_thread(look)
+        except OSError:
+            self.pc = {"memory": None, "disk": None}
 
     async def reload_addons(self):
         async with self.reads:
@@ -204,7 +232,7 @@ class Manager:
             options = {one.key: one.labels(model) for one in settings if one.args or one.request}
             names = [f"{model.name}@{plain(label)}" for one in settings if one.names for label in one.labels(model)]
             rows.append({"id": model.id, "name": model.name, "also": model.also, "options": options, "names": names})
-        self.to_door(state={"models": rows, "port": self.port, "origins": self.settings["origins"], "network": self.wide, "called": network.names()})
+        self.to_door(state={"models": rows, "port": self.port, "origins": self.settings["origins"], "network": self.wide, "key": self.settings["key"], "called": network.names()})
 
     def _heard(self, message):
         if "ask" in message:
@@ -216,7 +244,7 @@ class Manager:
         elif "done" in message:
             if one := self.running.get(message["done"]):
                 one.busy = max(0, one.busy - 1)
-                one.last_used = time.monotonic()
+                one.last_used, self.used[one.model.id] = time.monotonic(), round(time.time())
                 self._rest(one)
         elif "live" in message:
             for number, count in message["live"].items():
@@ -335,6 +363,9 @@ class Manager:
         """How this model would be started now: the choices, the options and the memory."""
         settings = self.settings_of(model)
         labels = addons.chosen_for(model, settings, self.saved(model), chosen)
+        return settings, labels, *self._reckon(model, settings, labels)
+
+    def _reckon(self, model, settings, labels):
         flags = addons.arguments(self.kite, model, settings, labels)
         tokens = flags.get("--ctx-size", 32768)
         chat = addons.chat_size(self.kite, model, labels, tokens)
@@ -347,7 +378,18 @@ class Manager:
         # With its experts in normal memory, and the busy ones on the card, any room beyond this will do.
         spread = model.experts and flags.get("--moe-cache-fit")
         least = min(total, total - model.experts + memory.CACHE) if spread else total
-        return settings, labels, flags, {"weights": weights, "chat": chat, "total": total, "least": least}
+        return flags, {"weights": weights, "chat": chat, "total": total, "least": least}
+
+    def _needs(self, model, settings, labels, one):
+        """What each choice of this setting would take of the card, if that differs."""
+        key = (model.id, one.key, *labels.items())
+        if key not in self.needs:
+            try:
+                found = {label: self._reckon(model, settings, {**labels, one.key: label})[1]["least"] for label in one.labels(model)}
+            except Exception:          # an add-on's mistake with a choice that isn't taken
+                found = {}
+            self.needs[key] = found if len(set(found.values())) > 1 else {}
+        return self.needs[key]
 
     def default(self):
         models = self.models()
@@ -376,7 +418,7 @@ class Manager:
                 break
         one.busy += 1
         self.idle.discard(one.number)
-        one.last_used = time.monotonic()
+        one.last_used, self.used[model.id] = time.monotonic(), round(time.time())
         if one.quiet:
             one.quiet.cancel()
             one.quiet = None
@@ -486,6 +528,36 @@ class Manager:
         self.changed()
         return one
 
+    @staticmethod
+    def _room(free, ones):
+        return free + sum(one.on_card or one.need["least"] for one in ones)
+
+    def _first_to_go(self, running, need, free):
+        """Those that aren't writing, if they are enough. Of them the one that
+        hasn't been used for longest, but no more than it takes."""
+        others = sorted(running, key=lambda one: (one.busy > 0, one.last_used))
+        idle = [one for one in others if not one.busy]
+        others = idle if self._room(free, idle) >= need["total"] else others
+        return next((one for one in others if self._room(free, [one]) >= need["total"]), others[0])
+
+    def _would_go(self, model, need):
+        """The other models that would leave the card for this one, as _make_room has it."""
+        running, free = [one for one in self.running.values() if one.state != "gone"], self.card.free
+        if not self.card.total or not need["total"]:
+            return []
+        other = self.card.biggest(but=self._our_pids())
+        if other and other[1] >= BIG and self._room(free, running) < need["least"]:
+            return []              # another program is in the way, and Kite asks first
+        gone = [one for one in running if one.model.id == model.id]
+        free, others = self._room(free, gone), [one for one in running if one not in gone]
+        gone = []
+        while need["total"] > free and others:
+            one = self._first_to_go(others, need, free)
+            others.remove(one)
+            gone.append(one)
+            free = self._room(free, [one])
+        return [one.model.title for one in gone]
+
     async def _make_room(self, model, chosen, need, anyway, by_user, still):
         """The same model with other settings leaves, Kite's own idle models make
         way, and other programs only when the user says so."""
@@ -500,16 +572,11 @@ class Manager:
             return await switch()
 
         def room(ones):
-            return self.card.free + sum(one.on_card or one.need["least"] for one in ones)
+            return self._room(self.card.free, ones)
 
         async def make_way():
             while need["total"] > self.card.free and self.running:
-                # Those that aren't writing, if they are enough. Of them the one that
-                # hasn't been used for longest, but no more than it takes.
-                others = sorted(self.running.values(), key=lambda one: (one.busy > 0, one.last_used))
-                idle = [one for one in others if not one.busy]
-                others = idle if room(idle) >= need["total"] else others
-                await self.leave(next((one for one in others if room([one]) >= need["total"]), others[0]), still=still)
+                await self.leave(self._first_to_go(self.running.values(), need, self.card.free), still=still)
                 if not by_user:
                     self.switches.append(time.monotonic())
 
@@ -662,7 +729,7 @@ class Manager:
         speed = numbers.get("predicted_per_second")
         if not speed:
             raise Problem(f"{model.title} didn't answer, so there is no speed.")
-        self._speed(one, numbers)
+        self.live.pop(one.number, None)      # it isn't a reply, so the last one's numbers stay
         rows = self.facts["speeds"].setdefault(model.id, [])
         rows[:] = [row for row in rows if row["with"] != one.chosen][-30:] + [{"with": one.chosen, "speed": round(speed, 1)}]
         self._save_facts()
@@ -843,6 +910,22 @@ class Manager:
         self.changed()
         return self.newer
 
+    async def look_for_newer_kite(self):
+        """What GitHub has that this copy doesn't. Only looks: installing it stays with the user."""
+        here = hub.built_from()
+        if not here:
+            raise Problem("This copy of Kite doesn't say which version it is, so it can't be compared. Install it again from GitHub.")
+        try:
+            found = await asyncio.to_thread(hub.get_json, f"https://api.github.com/repos/{HOME}/compare/{here}...main")
+        except Problem as problem:
+            if problem.status == 404:
+                raise Problem("This copy of Kite has changes that aren't on GitHub, so it can't be compared.") from None
+            raise
+        news = [commit["commit"]["message"].split("\n")[0] for commit in found.get("commits", [])]
+        self.kite_newer = {"count": int(found.get("ahead_by", 0)), "news": news[::-1][:5], "link": f"https://github.com/{HOME}/compare/{here}...main"}
+        self.changed()
+        return self.kite_newer
+
     async def get_newer(self):
         import threading
         newer = self.newer
@@ -904,6 +987,10 @@ class Manager:
             if self.settings["network"] != bool(value):
                 self.settings["network"] = bool(value)
                 self.close_door()      # the next one listens where it should
+        elif key == "key":             # for other devices: on, off, or "new" for another one
+            self.settings["key"] = "" if not value else secrets.token_urlsafe(18) if value == "new" or not self.settings["key"] else self.settings["key"]
+        elif key == "look" and str(value) in LOOKS:
+            self.settings["look"] = str(value)
         elif key == "folder_add":
             folder = Path(str(value)).expanduser()
             if not folder.is_dir():
@@ -979,16 +1066,17 @@ class Manager:
             "version": VERSION, "address": f"http://127.0.0.1:{self.port}/v1", "port": self.port, "open": self.door_state == "open", "network": self._network(),
             "card": {"name": self.card.name.replace("NVIDIA ", "").replace("GeForce ", ""), "total": self.card.total, "free": self.card.free, "ours": self._ours(),
                      "others": [{"name": name, "used": used} for name, used in self._others()]},
+            **self.pc,
             "models": models,
             "removed": [{"id": id_, "title": entry["model"].title} for id_, entry in self.removed.items() if "gone" not in entry],
             "getting": [one.show() for one in self.desk.all.values() if one.items],
             "suggestions": [self._suggestion(one) for one in self.kite.suggestions],
             "troubles": self._troubles(),
             "notes": self._notes(),
-            "newer": self.newer, "previous": self.previous().get("llama", ""),
+            "newer": self.newer, "kite_newer": self.kite_newer, "previous": self.previous().get("llama", ""),
             "settings": {"quiet": self.settings["quiet"], "quiet_choices": QUIET, "folders": [str(self.paths.models)] + self.settings["folders"], "free_card": self.settings["free_card"],
                          "frees": [title for _, title, free in self.kite.neighbours if free and shutil.which(os.path.expanduser(free[0]))], "unreadable": [{"file": file, "why": why} for file, why in self.library.troubles],
-                         "origins": self.settings["origins"], "refused": self.refused},
+                         "origins": self.settings["origins"], "refused": self.refused, "look": self.settings["look"], "looks": LOOKS},
             "engines": [{"key": one.key, "title": one.title, "version": build.version if (build := self.build_of(one)) else ""} for one in self.kite.engines],
             "addons": [{**row, "error": row["error"] or self.kite.wrong.get(row["name"], "")} for row in self.report], "addon_folder": str(self.paths.own_addons),
             "privacy": self._privacy(),
@@ -996,7 +1084,7 @@ class Manager:
 
     def _network(self):
         here = network.address() if self.settings["network"] else ""
-        return {"on": self.settings["network"], "address": f"http://{here}:{self.port}/v1" if here else "", "firewall": network.opening(self.port, here) if here else ""}
+        return {"on": self.settings["network"], "key": self.settings["key"], "address": f"http://{here}:{self.port}/v1" if here else "", "firewall": network.opening(self.port, here) if here else ""}
 
     def _our_pids(self):
         return set().union(*(one.pids() for one in self.running.values()))
@@ -1092,14 +1180,16 @@ class Manager:
                 found = {row["with"].get(one.key): row["speed"] for row in speeds}
                 if any(label in found for label in one.choices):
                     table.append(["Measured here"] + [f"{found[label]:.0f} tokens/s" if label in found else "–" for label in one.choices])
+            needs = self._needs(model, settings, labels, one) if one.args and self.card.total else {}
             rows.append({"key": one.key, "title": one.title, "help": one.help, "value": labels[one.key], "more": one.more, "table": table, "reloads": bool(one.args), "names": one.names,
-                         "choices": [{"label": label, "note": one.notes.get(label, "")} for label in one.labels(model)]})
+                         "choices": [{"label": label, "note": one.notes.get(label, ""), "need": needs.get(label, 0), "over": max(0, needs.get(label, 0) - free)} for label in one.labels(model)]})
         measured = next((row["speed"] for row in reversed(speeds) if row["with"] == labels), None)
         return {
             "id": model.id, "name": model.name, "also": model.also, "title": model.title, "maker": model.maker, "scale": model.scale, "size": model.size, "bytes": model.bytes, "text": gb(model.bytes), "file": str(model.path),
             "state": state, "quiet_in": round(run.quiet.when() - self.loop.time()) if run and run.quiet else None, "note": self.notes.get(model.id, ""),
             "loading_for": round(time.monotonic() - run.started) if run and run.state == "starting" else 0, "loads_in": self.facts["loads"].get(model.id, 0),
             "last": self.speeds.get(model.id), "live": self.live.get(run.number) if run else None, "measured": measured,
+            "busy": run.busy if run and not run.measuring else 0, "used": self.used.get(model.id), "leaves": self._would_go(model, need) if state == "off" else [],
             "settings": rows, "running": run.chosen if run else None,
             "need": need, "spread": spread, "short": max(0, need["least"] - free) if self.card.total else 0, "spill": spill, "on_card": run.on_card if run else 0,
             "engine": {"title": engine.title, "version": build.version if build else "", "ready": bool(build), "made": isinstance(engine.source, Git),

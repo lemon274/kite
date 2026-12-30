@@ -57,6 +57,7 @@ class Kite(QObject):
     state = Property("QVariantMap", lambda self: self._state, notify=stateChanged)
     ready = Property(bool, lambda self: bool(self._state), notify=stateChanged)
     accent = Property(str, lambda self: "", notify=accentChanged)
+    shade = Property(str, lambda self: "", notify=accentChanged)      # Qt knows whether Windows is light or dark
     zoom = Property(float, lambda self: self.size / 100, notify=zoomChanged)
 
     @Slot("QVariantMap")

@@ -9,7 +9,8 @@ import unittest
 
 from world import GB, World, manager_module
 
-from kite import control
+from kite import control, getting, hub
+from kite.common import Problem
 
 
 class Answering(World):
@@ -121,6 +122,99 @@ class Answering(World):
         state = next(one for one in self.kite.state()["models"] if one["name"] == "dory-2.0")
         self.assertEqual((state["measured"], state["state"]), (50.5, "ready"))
         self.assertIn(["Measured here", "–", "50 tokens/s", "–", "–"], next(one["table"] for one in state["settings"] if one["key"] == "loops"))
+        self.assertEqual((state["last"], state["used"], state["busy"]), (None, None, 0))      # it wasn't a reply, nor an app
+        await self.chat("dory-2.0")
+        await self.until(lambda: self.kite.speeds)
+        self.kite.speeds[self.kite.model("dory-2.0").id]["wrote"] = 7
+        await self.kite.measure(self.kite.model("dory-2.0"))
+        self.assertEqual(self.shown("dory-2.0")["last"]["wrote"], 7)     # still the reply's own
+
+    def shown(self, name):
+        return next(one for one in self.kite.state()["models"] if one["name"] == name)
+
+    async def test_who_makes_way_is_said_before_it_happens(self):
+        await self.chat("tiny-thinker-1b")
+        await self.chat("dory-2.0")
+        self.assertEqual((self.shown("glimmer-1.5")["leaves"], self.shown("dory-2.0")["leaves"]), (["Dory 2.0"], []))
+        await self.chat("glimmer-1.5")
+        self.assertEqual([one.model.name for one in self.kite.running.values()], ["tiny-thinker-1b", "glimmer-1.5"])
+        self.assertEqual(self.shown("dory-2.0")["leaves"], ["Glimmer 1.5"])
+        await self.kite.unload(self.kite.model("glimmer-1.5"))
+        self.card.others = [(1, 13 * GB)]                    # another program is in the way: Kite asks first
+        await self.card.look()
+        self.assertEqual(self.shown("dory-2.0")["leaves"], [])
+        self.assertIn("card is full", (await self.chat("dory-2.0"))[1]["error"]["message"])
+        self.assertEqual(len(self.kite.running), 1)
+
+    async def test_what_each_choice_needs(self):
+        model = self.kite.model("dory-2.0")
+        rows = {one["key"]: one["choices"] for one in self.shown("dory-2.0")["settings"]}
+        needs = [one["need"] for one in rows["context"]]
+        self.assertEqual(needs, sorted(set(needs)))
+        for one in rows["context"]:
+            need = self.kite.plan(model, {"context": one["label"]})[3]["least"]
+            self.assertEqual((one["need"], one["over"]), (need, max(0, need - self.card.free)))
+        self.assertEqual({one["need"] for one in rows["thinking"]}, {0})        # makes no difference
+        before = self.shown("dory-2.0")["need"]["total"]
+        await self.kite.set(model, "loops", "4")
+        rows = {one["key"]: one["choices"] for one in self.shown("dory-2.0")["settings"]}
+        self.assertGreater(self.shown("dory-2.0")["need"]["total"], before)
+        self.assertGreater(rows["context"][-1]["need"], needs[-1])              # not what it was with other loops
+
+    async def test_requests_under_way_and_the_last_one(self):
+        talks = [asyncio.create_task(self.chat("tiny-thinker-1b", "SLOW", stream=True)) for _ in range(3)]
+        await self.until(lambda: self.shown("tiny-thinker-1b")["busy"] == 3)
+        self.assertEqual(self.shown("tiny-thinker-1b")["state"], "writing")
+        await asyncio.gather(*talks)
+        await self.until(lambda: self.shown("tiny-thinker-1b")["busy"] == 0)
+        self.assertLess(abs(self.shown("tiny-thinker-1b")["used"] - time.time()), 10)
+        await self.kite.unload()
+        self.assertTrue(self.shown("tiny-thinker-1b")["used"])                  # also off the card
+
+    async def test_the_pc_itself(self):
+        await self.chat("tiny-thinker-1b")
+        await self.kite.look_at_pc()
+        state = self.kite.state()
+        self.assertTrue(0 < state["memory"]["free"] < state["memory"]["total"], state["memory"])
+        self.assertTrue(1 << 20 < state["memory"]["ours"] < GB, state["memory"])       # a small Python
+        disk = state["disk"]
+        self.assertEqual(disk["models"], sum(model.bytes for model in self.kite.models()))
+        self.assertEqual(disk["room"], max(0, disk["free"] - disk["spare"]))
+        self.kite.desk._keep(getting.Getting({"name": "x", "title": "X", "paused": True, "items": [{"repo": "a/b", "path": "x.gguf", "name": "x.gguf", "size": GB, "sha256": ""}]}))
+        part = self.paths.models / "a/b/x.gguf.part"
+        part.parent.mkdir(parents=True)
+        part.write_bytes(b"x" * 1000)
+        await self.kite.look_at_pc()
+        disk = self.kite.state()["disk"]
+        self.assertEqual(disk["room"], max(0, disk["free"] - disk["spare"] - GB + 1000))       # what is still coming needs its place
+
+    async def test_looking_for_a_newer_kite(self):
+        asked = []
+
+        def answer(url, seconds=30):
+            asked.append(url)
+            return {"ahead_by": 2, "commits": [{"commit": {"message": "First\n\nMore"}}, {"commit": {"message": "Second"}}]}
+        for name, new in (("get_json", answer), ("built_from", lambda: "a" * 40)):
+            self.addCleanup(setattr, hub, name, getattr(hub, name))
+            setattr(hub, name, new)
+        found = await self.kite.look_for_newer_kite()
+        self.assertEqual((found["count"], found["news"], self.kite.state()["kite_newer"]), (2, ["Second", "First"], found))
+        self.assertEqual(asked, [f"https://api.github.com/repos/lemon274/kite/compare/{'a' * 40}...main"])
+
+        def gone(url, seconds=30):
+            raise Problem("It isn't there.", 404)
+        hub.get_json = gone
+        with self.assertRaises(Problem) as told:
+            await self.kite.look_for_newer_kite()
+        self.assertIn("aren't on GitHub", told.exception.text)
+        hub.built_from = lambda: ""
+        with self.assertRaises(Problem):
+            await self.kite.look_for_newer_kite()
+
+    async def test_the_colours(self):
+        self.kite.change("look", "light")
+        self.assertEqual((self.kite.state()["settings"]["look"], json.loads(self.paths.settings.read_text())["look"]), ("light", "light"))
+        self.assertRaises(Problem, self.kite.change, "look", "pink")
 
 
 class Strangers(World):

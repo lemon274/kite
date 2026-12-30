@@ -4,7 +4,7 @@ import QtQuick.Templates as T
 // A few choices side by side, one of them taken. Too many for the room go on more lines.
 Rectangle {
     id: choice
-    property var options: [] // [{ label, note, value }]
+    property var options: [] // [{ label, note, value, warn }]
     property var value
     property real room: 10000 // all there is for it; it becomes tighter before it becomes wider
     property bool fill: false
@@ -57,7 +57,7 @@ Rectangle {
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                     weight: option.taken ? 580 : 450
-                    color: option.taken || option.hovered ? Look.ink : Look.soft
+                    color: option.modelData.warn ? Look.warn : option.taken || option.hovered ? Look.ink : Look.soft
                 }
                 background: Rectangle {
                     radius: 7

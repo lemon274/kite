@@ -22,9 +22,10 @@ kite add WHAT            get a model: dory-2.0, glimmer-1.5 or a Hugging Face li
 kite remove NAME         delete a model's file, or cancel getting it
 kite set NAME KEY VALUE  change a setting, as in: kite set dory-2.0 loops 4
 kite network on          let other devices use Kite; off stops it
+kite network key         have them give a key, or a new one; no-key stops that
 kite status              what is going on (--json for everything)
 kite reload              read the add-ons again
-kite update              look for a newer llama.cpp and get it
+kite update              look for a newer llama.cpp and get it, and for a newer Kite
 kite serve               the service itself; systemd starts it"""
 
 
@@ -125,7 +126,7 @@ def main(arguments):
         return window(rest)
     if what not in ("list", "load", "unload", "speed", "add", "remove", "set", "network", "status", "reload", "update"):
         raise SystemExit(f"Kite doesn't know “{what}”.\n\n{HELP}")
-    if len(rest) < {"load": 1, "speed": 1, "add": 1, "remove": 1, "set": 3}.get(what, 0) or what == "network" and rest not in ([], ["on"], ["off"]):
+    if len(rest) < {"load": 1, "speed": 1, "add": 1, "remove": 1, "set": 3}.get(what, 0) or what == "network" and rest not in ([], ["on"], ["off"], ["key"], ["no-key"]):
         raise SystemExit(HELP)
     line = Line()
     if what in ("list", "status"):
@@ -142,8 +143,12 @@ def main(arguments):
         if what == "status":
             print(f"\nAddress  {state['address']}")
             if state["network"]["on"]:
-                print(f"Others   {state['network']['address'] or 'this PC is on no network'}")
+                print(f"Others   {state['network']['address'] or 'this PC is on no network'}{', with the key ' + state['network']['key'] if state['network']['key'] else ''}")
             print(f"Card     {gb(state['card']['free'])} of {gb(state['card']['total'])} free")
+            if state["memory"]:
+                print(f"Memory   {gb(state['memory']['free'])} of {gb(state['memory']['total'])} free, Kite has {gb(state['memory']['ours'])}")
+            if state["disk"]:
+                print(f"Disk     {gb(state['disk']['free'])} of {gb(state['disk']['total'])} free, the models take {gb(state['disk']['models'])}")
             for trouble in state["troubles"]:
                 print(f"\n{trouble['title']}\n{trouble['text']}")
             for one in state["addons"]:
@@ -168,7 +173,7 @@ def main(arguments):
     elif what == "add":
         found = line.ask(do="look", text=" ".join(word for word in rest if not word.startswith("--")))
         if "list" in found:
-            print("Which one? Use its name with kite add:\n" + "\n".join(f"  {one['repo']}" for one in found["list"]))
+            print("Which one? Use its name with kite add:\n" + "\n".join(f"  {one['repo']}   {one['downloads']:,} downloads" for one in found["list"]))
             return
         wanted = next((word.partition("=")[2] for word in rest if word.startswith("--size=")), "")
         index = next((i for i, size in enumerate(found["sizes"]) if wanted.lower() in (str(i + 1), size["title"].lower())), None) if wanted else found["best"]
@@ -205,12 +210,15 @@ def main(arguments):
         line.ask(do="set", model=name_and_choices(line, rest[0])[0], key=rest[1], value=" ".join(rest[2:]))
         print("Done.")
     elif what == "network":
-        if rest:
+        if rest in (["key"], ["no-key"]):
+            line.ask(do="change", key="key", value="new" if rest == ["key"] else "")
+        elif rest:
             line.ask(do="change", key="network", value=rest == ["on"])
         found = line.ask(do="state")["network"]
         if not found["on"]:
             return print("Only this PC can use Kite.")
         print(f"Other devices can use Kite at {found['address']}" if found["address"] else "Other devices may use Kite, but this PC is on no network.")
+        print(f"They need the key {found['key']}" if found["key"] else "They need no key. To have them give one: kite network key")
         if found["firewall"]:
             print(f"This PC's firewall still keeps them out. To let them in:\n  {found['firewall']}")
     elif what == "reload":
@@ -218,8 +226,11 @@ def main(arguments):
             print(f"{one['name']:16} {one['error'] or 'on'}")
     elif what == "update":
         found = line.ask(do="newer")
-        if not found["version"]:
-            return print(f"llama.cpp {found['now']} is the newest.")
-        print(f"Getting llama.cpp {found['version']}, {gb(found['size'])}.")
-        line.ask(do="update")
-        print("Done. It is used from the next load on.")
+        if found["version"]:
+            print(f"Getting llama.cpp {found['version']}, {gb(found['size'])}.")
+            line.ask(do="update")
+            print("Done. It is used from the next load on.")
+        else:
+            print(f"llama.cpp {found['now']} is the newest.")
+        news = line.ask(do="newer_kite")
+        print(f"There is a newer Kite, with {news['count']} change{'s' if news['count'] > 1 else ''}: {news['link']}" if news["count"] else "Kite is the newest too.")

@@ -107,6 +107,14 @@ def real():
     answer = json.loads(ask(base + "/chat/completions", question))
     true(answer["choices"][0]["message"]["content"].strip(), f"{name} says: {answer['choices'][0]['message']['content']!r}")
     true(ask(base + "/chat/completions", {**question, "stream": True}).rstrip().endswith("data: [DONE]"), "and piece by piece")
+    sys.path.insert(0, str(SOURCE / "windows"))
+    from kite_windows.words import WORDS
+    parts = json.loads(next(new for new in WORDS["Connect.qml"].values() if "irm" in new))
+    line = parts[0] + base + "/chat/completions" + parts[1] + json.dumps({"model": name, "messages": [{"role": "user", "content": "Say hello"}]}, separators=(",", ":")) + parts[2]
+    said = run("powershell", "-NoProfile", "-Command", line)
+    true(said.strip() and "irm :" not in said, "the line in the window that tries it works in PowerShell")
+    said = kite("status")
+    true("Memory" in said and "Disk" in said, "it says what normal memory and the disk have left")
     kite("speed", name, seconds=240)
     kite("list")
 

@@ -8,16 +8,17 @@ T.AbstractButton {
     property color dot: "transparent"
     property string note: ""
     property bool here: false
+    property bool bare: false    // without a dot or a mark
     implicitHeight: 40
     focusPolicy: Qt.StrongFocus
     Keys.onReturnPressed: click()
     Accessible.name: text
     contentItem: Item {
-        Rectangle { visible: row.mark === ""; x: 12; anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4; color: row.dot }
+        Rectangle { visible: row.mark === "" && !row.bare; x: 12; anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4; color: row.dot }
         Mark { visible: row.mark !== ""; x: 8; anchors.verticalCenter: parent.verticalCenter; shape: row.mark; color: name.color }
         Words {
             id: name
-            x: 32
+            x: row.bare ? 12 : 32
             width: parent.width - x - 14 - (note.visible ? note.width + 8 : 0)
             anchors.verticalCenter: parent.verticalCenter
             text: row.text
@@ -29,7 +30,7 @@ T.AbstractButton {
     }
     background: Rectangle {
         radius: Look.tight
-        color: row.here ? Look.raised : row.hovered ? "#1b1c21" : "transparent"
+        color: row.here ? Look.here : row.hovered ? Look.under : "transparent"
         Ring { inset: 0; visible: row.visualFocus }
     }
     HoverHandler { cursorShape: Qt.PointingHandCursor }

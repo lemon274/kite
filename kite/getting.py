@@ -358,7 +358,7 @@ def summary(found):
     if "list" in found:
         return found
     return {**{key: value for key, value in found.items() if key != "sizes"},
-            "sizes": [{key: size[key] for key in ("title", "note", "file", "bytes")} | {"text": gb(sum(item["size"] for item in size["items"])), "main": i in few(found)} for i, size in enumerate(found["sizes"])]}
+            "sizes": [{key: size[key] for key in ("title", "note", "file", "bytes")} | {"text": gb(sum(item["size"] for item in size["items"])), "all": sum(item["size"] for item in size["items"]), "main": i in few(found)} for i, size in enumerate(found["sizes"])]}
 
 
 def few(found):

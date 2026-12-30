@@ -1,35 +1,55 @@
 import QtQuick
 
-// The card's memory: Kite's models, everything else, and what is free.
+// Memory that is shared out: what Kite's models have, everything else, and what is free.
 Column {
     id: bar
-    readonly property var card: kite.state.card ?? {}
-    readonly property real total: card.total ?? 0
-    readonly property real rest: Math.max(0, total - (card.free ?? 0) - (card.ours ?? 0))
+    property string title
+    property real total: 0
+    property real free: 0
+    property real ours: 0
+    property var others: []     // those of the other programs that are known
+    readonly property real rest: Math.max(0, total - free - ours)
     visible: total > 0
-    spacing: 9
+    spacing: 7
+    Item {
+        width: parent.width
+        height: left.height
+        Words { text: bar.title; font.pixelSize: 13; color: Look.soft }
+        Words { id: left; anchors.right: parent.right; text: Say.left(bar.free, bar.total); font.pixelSize: 13; color: Look.soft; figures: true }
+    }
     Item {
         width: parent.width
         height: 8
-        Rectangle { anchors.fill: parent; radius: 4; color: Look.raised }
+        Rectangle { anchors.fill: parent; radius: 4; color: Look.day ? Look.edge : Look.raised }
         Row {
             spacing: 2
             Rectangle {
-                width: bar.width * (bar.card.ours ?? 0) / Math.max(1, bar.total)
+                width: bar.width * bar.ours / Math.max(1, bar.total)
                 height: 8
                 radius: 4
                 color: Look.accent
                 visible: width > 1
                 Behavior on width { NumberAnimation { duration: 200 } }
             }
-            Rectangle { width: bar.width * bar.rest / Math.max(1, bar.total); height: 8; radius: 4; color: "#4a4d57"; visible: width > 1 }
+            Rectangle { width: bar.width * bar.rest / Math.max(1, bar.total); height: 8; radius: 4; color: Look.others; visible: width > 1 }
         }
         HoverHandler { id: over }
         Tip {
-            visible: over.hovered
-            text: ["Kite: " + Say.size(bar.card.ours ?? 0)].concat((bar.card.others ?? []).map(one => one.name + ": " + Say.size(one.used)))
-                .concat(bar.rest > 0 ? ["Everything else together: " + Say.size(bar.rest)] : []).join("\n")
+            visible: over.hovered && bar.others.length > 0
+            text: bar.others.map(one => one.name + ": " + Say.size(one.used)).concat("Everything else together: " + Say.size(Math.max(0, bar.rest - bar.others.reduce((sum, one) => sum + one.used, 0)))).join("\n")
         }
     }
-    Words { text: Say.size(bar.card.free ?? 0) + " of " + Math.round(bar.total / 1073741824) + " GB free"; font.pixelSize: 13; color: Look.soft; figures: true }
+    Row {
+        spacing: 12
+        component Part: Row {
+            id: part
+            property color color
+            property string text
+            spacing: 6
+            Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 6; height: 6; radius: 3; color: part.color }
+            Words { text: part.text; font.pixelSize: 12; color: Look.faint; figures: true }
+        }
+        Part { visible: bar.ours > 0; color: Look.accent; text: "Kite " + Say.size(bar.ours) }
+        Part { visible: bar.rest > 0; color: Look.others; text: "Others " + Say.size(bar.rest) }
+    }
 }

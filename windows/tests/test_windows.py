@@ -91,6 +91,16 @@ class Pieces(unittest.TestCase):
             text = "".join(file.read_text(encoding="utf-8") for file in Path(folder).glob("*.qml"))
         for word in ("systemctl", "Linux makes sure", "~/"):
             self.assertNotIn(word, text)
+        self.assertIn("irm ", text)
+        self.assertNotIn('"curl "', text)
+
+    def test_normal_memory(self):
+        self.assertTrue(0 < api.free_memory() < api.all_memory())
+        mine = api.held_memory([os.getpid()])
+        self.assertTrue(1 << 20 < mine < api.all_memory(), mine)
+        more = b"x" * (64 << 20)
+        self.assertGreater(api.held_memory([os.getpid()]), mine + len(more) // 2)
+        self.assertEqual(api.held_memory([0xFFFFFFF0]), 0)     # it has ended meanwhile
 
     def test_the_card_as_windows_counts(self):
         self.assertIsInstance(api.card_memory(), dict)

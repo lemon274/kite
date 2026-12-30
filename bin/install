@@ -29,6 +29,8 @@ mkdir -p "$to.new/bin" "$HOME/.local/bin" "$units" "$apps" "$icons"
 cp -r "$here/kite" "$here/addons" "$here/share" "$to.new/"
 mkdir "$to.new/window" && cp -r "$here/window/qml" "$to.new/window/"
 cp "$here/bin/kite" "$here/build/kite-window" "$to.new/bin/"
+# Which commit this is, for looking for a newer Kite. A ZIP from GitHub says it already.
+if [ -e "$here/.git" ] && commit=$(git -C "$here" rev-parse HEAD 2>/dev/null); then echo "$commit" > "$to.new/share/commit"; fi
 find "$to.new" -name __pycache__ -prune -exec rm -rf {} +
 rm -rf "$to"
 mv "$to.new" "$to"

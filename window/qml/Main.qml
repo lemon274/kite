@@ -225,6 +225,7 @@ T.ApplicationWindow {
                     Layout.maximumWidth: 400
                     Layout.alignment: Qt.AlignTop
                     Connect {
+                        here: win.kind === "model" && !win.model(win.shown).error
                         name: win.kind === "model" ? win.model(win.shown).name ?? "" : win.getting_(win.shown.slice(8)).name ?? ""
                         choices: win.kind === "model" ? (win.model(win.shown).settings ?? []).find(one => one.names) ?? null : null
                     }

@@ -3,6 +3,7 @@
 // window opens, so changing one needs no compiler.
 
 #include <QClipboard>
+#include <QColor>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusVariant>
@@ -75,6 +76,7 @@ class Kite : public QObject {
     Q_PROPERTY(QVariantMap state READ state NOTIFY stateChanged)
     Q_PROPERTY(bool ready READ ready NOTIFY stateChanged)
     Q_PROPERTY(QString accent READ accent NOTIFY accentChanged)
+    Q_PROPERTY(QString shade READ shade NOTIFY accentChanged)
     Q_PROPERTY(double zoom READ zoom NOTIFY zoomChanged)
 
 public:
@@ -113,6 +115,7 @@ public:
     QVariantMap state() const { return m_state; }
     bool ready() const { return !m_state.isEmpty(); }
     QString accent() const { return m_accent; }
+    QString shade() const { return m_shade; }
     double zoom() const { return m_size / 100.0; }
 
     // `then` is called with (value, error, detail).
@@ -189,18 +192,28 @@ private:
         m_again.start(300);
     }
 
-    // The colour of the Omarchy theme, if this is Omarchy.
+    // The colour of the Omarchy theme, if this is Omarchy, and whether it is light or dark.
     void readAccent() {
         const QString current = QDir::homePath() + "/.local/state/omarchy/current";
         for (const QString &folder : {current, current + "/theme"})
             if (QDir(folder).exists() && !m_themes.directories().contains(folder))
                 m_themes.addPath(folder);
-        QString found;
-        if (QFile file(current + "/theme/colors.toml"); file.open(QIODevice::ReadOnly))
-            if (const auto match = QRegularExpression("^\\s*accent\\s*=\\s*[\"']?(#[0-9a-fA-F]{6})", QRegularExpression::MultilineOption).match(file.readAll()); match.hasMatch())
-                found = match.captured(1);
-        if (found != m_accent) {
+        QString found, shade;
+        if (QFile file(current + "/theme/colors.toml"); file.open(QIODevice::ReadOnly)) {
+            const QString text = file.readAll();
+            const auto value = [&text](const QString &name, const QString &kind) {
+                return QRegularExpression("^\\s*(?:" + name + ")\\s*=\\s*[\"']?(" + kind + ")", QRegularExpression::MultilineOption).match(text).captured(1);
+            };
+            found = value("accent", "#[0-9a-fA-F]{6}");
+            shade = value("mode|theme_type", "light|dark");
+            if (shade.isEmpty() && QFile::exists(current + "/theme/light.mode"))
+                shade = "light";
+            if (const QColor ground(value("background", "#[0-9a-fA-F]{6}")); shade.isEmpty() && ground.isValid())
+                shade = ground.red() + ground.green() + ground.blue() > 382 ? "light" : "dark";
+        }
+        if (found != m_accent || shade != m_shade) {
             m_accent = found;
+            m_shade = shade;
             emit accentChanged();
         }
     }
@@ -210,7 +223,7 @@ private:
     QFileSystemWatcher m_themes;
     QVariantMap m_state;
     QHash<int, QJSValue> m_waiting;
-    QString m_accent;
+    QString m_accent, m_shade;
     int m_count = 0, m_size = 100;
     bool m_tried = false;
 };

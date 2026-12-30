@@ -120,6 +120,10 @@ def install():
     skip = shutil.ignore_patterns("__pycache__")
     for name in ("kite", "addons", "share"):
         shutil.copytree(source / name, new / name, ignore=skip)
+    if (source / ".git").exists() and shutil.which("git"):     # a ZIP from GitHub says already which commit it is
+        said = subprocess.run(["git", "-C", source, "rev-parse", "HEAD"], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if said.returncode == 0:
+            (new / "share/commit").write_text(said.stdout)
     shutil.copytree(HERE / "kite_windows", new / "kite_windows", ignore=skip)
     shutil.copy(HERE / "install.py", new / "install.py")
     sys.path.insert(0, str(HERE))

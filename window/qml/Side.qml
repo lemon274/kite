@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T
 
-// The models, and at its foot the card's memory.
+// The models, and at its foot the memory of the card and of the PC.
 Rectangle {
     id: side
     property bool loose: false // a card of its own, on a wide window
@@ -61,7 +61,27 @@ Rectangle {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 14
         spacing: 12
-        Memory { Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12 }
+        Memory {
+            readonly property var card: kite.state.card ?? {}
+            Layout.fillWidth: true
+            Layout.leftMargin: 12
+            Layout.rightMargin: 12
+            title: "Card"
+            total: card.total ?? 0
+            free: card.free ?? 0
+            ours: card.ours ?? 0
+            others: card.others ?? []
+        }
+        Memory {
+            readonly property var normal: kite.state.memory ?? {}
+            Layout.fillWidth: true
+            Layout.leftMargin: 12
+            Layout.rightMargin: 12
+            title: "Memory"
+            total: normal.total ?? 0
+            free: normal.free ?? 0
+            ours: normal.ours ?? 0
+        }
         ListRow { Layout.fillWidth: true; mark: "gear"; text: "Settings"; here: win.shown === "settings"; onClicked: win.show_("settings") }
     }
 }

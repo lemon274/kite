@@ -9,9 +9,9 @@ Rectangle {
     Layout.fillWidth: true
     implicitHeight: column.implicitHeight + 36
     radius: Look.round
-    color: "#1f1b15"
+    color: Look.warnBack
     border.width: 1
-    border.color: "#4a3c22"
+    border.color: Look.warnLine
     ColumnLayout {
         id: column
         x: 20

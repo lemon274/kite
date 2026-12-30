@@ -18,6 +18,7 @@ kernel.AssignProcessToJobObject.argtypes = [HANDLE, HANDLE]
 kernel.QueryFullProcessImageNameW.argtypes = [HANDLE, DWORD, c_wchar_p, POINTER(DWORD)]
 kernel.CreateFileW.restype, kernel.CreateFileW.argtypes = HANDLE, [LPCWSTR, DWORD, DWORD, LPVOID, DWORD, DWORD, HANDLE]
 kernel.GetFileInformationByHandleEx.argtypes = [HANDLE, c_int, LPVOID, DWORD]
+kernel.K32GetProcessMemoryInfo.argtypes = [HANDLE, LPVOID, DWORD]
 kernel.ProcessIdToSessionId.argtypes = [DWORD, POINTER(DWORD)]
 
 
@@ -121,9 +122,30 @@ class _Memory(Structure):     # MEMORYSTATUSEX
     _fields_ = [("size", DWORD), ("load", DWORD), ("total", c_ulonglong), ("free", c_ulonglong), ("more", c_ulonglong * 5)]
 
 
+class _Used(Structure):       # PROCESS_MEMORY_COUNTERS
+    _fields_ = [("size", DWORD), ("faults", DWORD), ("most", c_size_t), ("now", c_size_t), ("more", c_size_t * 6)]
+
+
 def free_memory():
     found = _Memory(size=sizeof(_Memory))
     return found.free if kernel.GlobalMemoryStatusEx(byref(found)) else 0
+
+
+def all_memory():
+    found = _Memory(size=sizeof(_Memory))
+    return found.total if kernel.GlobalMemoryStatusEx(byref(found)) else 0
+
+
+def held_memory(pids):
+    """What these programs have of it at this moment. Windows doesn't count any of that as free."""
+    total = 0
+    for pid in pids:
+        if one := kernel.OpenProcess(0x1000, False, pid):             # QUERY_LIMITED_INFORMATION
+            found = _Used(size=sizeof(_Used))
+            if kernel.K32GetProcessMemoryInfo(one, byref(found), sizeof(found)):
+                total += found.now
+            kernel.CloseHandle(one)
+    return total
 
 
 class _Counted(Structure):    # PDH_FMT_COUNTERVALUE_ITEM_W
