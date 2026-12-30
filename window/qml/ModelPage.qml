@@ -171,7 +171,7 @@ ColumnLayout {
         Stable { id: usual; from: page.visibleKeys }
         Repeater {
             model: usual.list
-            SettingRow { required property string modelData; Layout.fillWidth: true; setting: page.setting(modelData); modelId: page.model.id ?? ""; loaded: page.there }
+            SettingRow { required property string modelData; Layout.fillWidth: true; setting: page.setting(modelData); modelId: page.model.id ?? ""; loaded: page.there; spread: !!page.model.spread }
         }
         Rectangle { visible: !page.model.error; Layout.fillWidth: true; implicitHeight: 1; color: Look.line }
         Words {
@@ -202,7 +202,7 @@ ColumnLayout {
         Stable { id: rare; from: page.more ? page.moreKeys : [] }
         Repeater {
             model: rare.list
-            SettingRow { required property string modelData; Layout.fillWidth: true; setting: page.setting(modelData); modelId: page.model.id ?? ""; loaded: page.there }
+            SettingRow { required property string modelData; Layout.fillWidth: true; setting: page.setting(modelData); modelId: page.model.id ?? ""; loaded: page.there; spread: !!page.model.spread }
         }
         ColumnLayout {
             visible: page.more

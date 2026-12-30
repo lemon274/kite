@@ -7,13 +7,14 @@ ColumnLayout {
     property var setting: ({})
     property string modelId
     property bool loaded: false   // so that a choice the engine starts with loads it again
+    property bool spread: false   // it needs this much of the card, and takes more when there is more
     readonly property bool narrow: width < 560
     readonly property var choices: setting.choices ?? []
     readonly property int at: choices.findIndex(one => one.label === setting.value)
     readonly property string note: choices[at]?.note ?? ""
     // What a choice brings, for the pointer over it.
     function about(one: var): string {
-        const need = one.need > 0 ? "Needs " + Say.size(one.need) + " of the card" + (one.over > 0 ? ", " + Say.size(one.over) + " more than is free for it." : ".") : "";
+        const need = one.need > 0 ? (row.spread ? "Needs at least " : "Needs ") + Say.size(one.need) + " of the card" + (one.over > 0 ? ", " + Say.size(one.over) + " more than is free for it." : ".") : "";
         return [one.note ? one.note[0].toUpperCase() + one.note.slice(1) + "." : "", need].filter(part => part).join(" ");
     }
     spacing: 10
@@ -52,7 +53,7 @@ ColumnLayout {
     Item {
         id: table
         readonly property bool needs: row.choices.some(one => one.need > 0)
-        readonly property var lines: (row.setting.table ?? []).concat(needs ? [["GB of the card"].concat(row.choices.map(one => (one.need / 1073741824).toFixed(1)))] : [])
+        readonly property var lines: (row.setting.table ?? []).concat(needs ? [[row.spread ? "GB of the card, at least" : "GB of the card"].concat(row.choices.map(one => (one.need / 1073741824).toFixed(1)))] : [])
         readonly property real first: Math.min(170, width * 0.3)
         readonly property real cell: (width - first) / Math.max(1, row.choices.length)
         visible: lines.length > 0 && !row.narrow
@@ -94,6 +95,6 @@ ColumnLayout {
         wrapMode: Text.Wrap
         font.pixelSize: 13
         color: Look.soft
-        text: (row.setting.table ?? []).map(line => line[0] + " " + line[row.at + 1]).concat(table.needs ? ["Takes " + Say.size(row.choices[row.at]?.need ?? 0) + " of the card"] : []).join(", ")
+        text: (row.setting.table ?? []).map(line => line[0] + " " + line[row.at + 1]).concat(table.needs ? [(row.spread ? "Takes at least " : "Takes ") + Say.size(row.choices[row.at]?.need ?? 0) + " of the card"] : []).join(", ")
     }
 }

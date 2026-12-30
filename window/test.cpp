@@ -303,6 +303,38 @@ private slots:
         QVERIFY(says("30B, by Meta, 14.6 GB, INT4-Q4_K, can look at pictures"));
     }
 
+    void whatIsSpreadNeedsAtLeastThatMuch() {
+        open("ready", 1080, 1800);
+        QVariantMap next = state("ready");
+        QVariantList models = next["models"].toList();
+        for (QVariant &one : models) {
+            QVariantMap model = one.toMap();
+            model["spread"] = true;
+            one = model;
+        }
+        next["models"] = models;
+        kite->show(next);
+        QVERIFY(says("GB of the card, at least") && !says("GB of the card"));
+    }
+
+    void theMemoryStaysInItsColumn() {
+        open("ready", 1080, 900);
+        const double gb = 1073741824;
+        QVariantMap next = state("ready");
+        next["memory"] = QVariantMap{{"total", 60.4 * gb}, {"free", 10.2 * gb}, {"ours", 32.9 * gb}};
+        kite->show(next);
+        double right = 0, edge = 0;
+        each(window->contentItem(), [&](QQuickItem *item) {
+            const QString text = item->property("text").toString();
+            const double end = item->mapToScene(QPointF(item->width(), 0)).x();
+            if (text == "Others 17.3 GB")
+                right = end;
+            if (text == "10.2 of 60 GB free")
+                edge = end;
+        });
+        QVERIFY2(right > 0 && right <= edge, qPrintable(QString("%1 %2").arg(right).arg(edge)));
+    }
+
     void theKeyIsForOtherDevices() {
         open("settings", 1080, 1800);
         const QString key = state("settings")["network"].toMap()["key"].toString();

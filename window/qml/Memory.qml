@@ -39,13 +39,14 @@ Column {
             text: bar.others.map(one => one.name + ": " + Say.size(one.used)).concat("Everything else together: " + Say.size(Math.max(0, bar.rest - bar.others.reduce((sum, one) => sum + one.used, 0)))).join("\n")
         }
     }
-    Row {
-        spacing: 12
+    Flow {
+        width: parent.width
+        spacing: 8
         component Part: Row {
             id: part
             property color color
             property string text
-            spacing: 6
+            spacing: 4
             Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 6; height: 6; radius: 3; color: part.color }
             Words { text: part.text; font.pixelSize: 12; color: Look.faint; figures: true }
         }
