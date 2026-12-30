@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 from .common import Problem, gb
 from .models import MAKERS, PART, SIZE
@@ -39,6 +40,15 @@ def get_json(url, seconds=30):
         raise Problem(f"{place} answered with an error ({error.code}). Try again later.") from None
     except (OSError, ValueError, http.client.HTTPException):
         raise Offline() from None
+
+
+def built_from():
+    """The commit this copy of Kite was made from: GitHub writes it into its ZIP, and bin/install into what it installs."""
+    try:
+        found = (Path(__file__).resolve().parent.parent / "share/commit").read_text().strip()
+    except OSError:
+        return ""
+    return found if re.fullmatch(r"[0-9a-f]{40}", found) else ""
 
 
 # ------------------------------------------------------------ what is there

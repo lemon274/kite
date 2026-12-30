@@ -26,7 +26,8 @@ kite speed dory-2.0        measure it
 kite set dory-2.0 loops 3  change a setting
 kite unload                take it off the card
 kite network on            let other devices use Kite, or off
-kite update                look for a newer llama.cpp and get it
+kite network key           have them give a key; no-key stops that
+kite update                look for a newer llama.cpp and get it, and for a newer Kite
 ```
 
 An app can choose a setting itself, with an `@` in the model's name:
@@ -94,11 +95,17 @@ change. The reason is under Settings, and in `kite status`.
 Turn on **Other devices** under Settings, or type `kite network on`. Kite then
 also answers at this PC's address on your network, which Settings shows, such as
 `http://192.168.1.20:8085/v1`. Every device there can use it without a key, and
-what they say travels unencrypted. Connections from the internet are refused. If
-this PC's firewall (ufw) is in the way, Settings shows the command that opens it.
+what they say travels unencrypted. Connections from the internet are refused.
 
-In Home Assistant, add the **llama.cpp** integration, give it that address and
-leave the key empty.
+To let in only the devices you choose, turn on **Ask them for a key** below it, or
+type `kite network key`. An app on another device then gives that key as its API
+key. This PC's own apps never need one. The key travels unencrypted as well, so it
+keeps out who is on your network, not who can listen in on it.
+
+If this PC's firewall (ufw) is in the way, Settings shows the command that opens it.
+
+In Home Assistant, add the **llama.cpp** integration and give it that address, and
+the key if there is one.
 
 ## Models larger than the card
 
@@ -133,8 +140,8 @@ apps ──► door ──► engine (llama.cpp, one for each loaded model)
   itself (`localhost`). Other web pages can't, unless you allow one. Other
   devices can't either, unless you turn that on.
 
-Kite connects to Hugging Face and GitHub when you look for a model or get
-something, and never otherwise.
+Kite connects to Hugging Face and GitHub when you look for a model or a newer
+version, or get something, and never otherwise.
 
 ## Installing
 
@@ -150,6 +157,9 @@ also needs `cuda`, `cmake`, `git` and `gcc`. Everything goes to `~/.local`:
 | `~/.local/lib/kite` | the program |
 | `~/.local/share/kite` | models and engines |
 | `~/.config/kite` | settings and your own add-ons |
+
+To update, `git pull` and run it again; Settings can look whether there is a newer
+Kite. The window follows the desktop's light or dark look, or the one you choose there.
 
 `bin/install --remove` takes it away again and leaves models and settings alone.
 
@@ -173,7 +183,8 @@ Start pi again and choose one with `/model`. Each comes with the context, thinki
 and pictures it has in Kite, and what you add to Kite later is there the next time
 pi starts. pi needs room to work: give the model a context of 64K or more in Kite if
 the card allows it. For a Kite on another PC, set `KITE_URL` to its address, such as
-`http://192.168.1.20:8085/v1`; pi then learns only the names.
+`http://192.168.1.20:8085/v1`, and `KITE_KEY` to its key if it asks for one; pi then
+learns only the names.
 
 ## On Windows
 

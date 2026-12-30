@@ -17,6 +17,21 @@ QtObject {
             return Math.round(seconds / 60) + " min";
         return (seconds / 3600).toFixed(1).replace(".0", "") + " h";
     }
+    // Of what is shared out, such as "2.4 of 16 GB free".
+    function left(free: real, total: real): string {
+        return total >= 1099511627776 ? size(free) + " free" : (free / 1073741824).toFixed(1) + " of " + Math.round(total / 1073741824) + " GB free";
+    }
+    // A moment, given in seconds since 1970: the time today, or else the day.
+    function moment(then: real): string {
+        const when = new Date(then * 1000), words = Qt.locale();
+        return when.toDateString() === new Date().toDateString() ? "at " + when.toLocaleTimeString(words, Locale.ShortFormat) : "on " + when.toLocaleDateString(words, Locale.ShortFormat);
+    }
+    function about(count: real): string {
+        return count >= 999500 ? (count / 1e6).toFixed(1) + "M" : count >= 1000 ? Math.round(count / 1000) + "K" : count.toString();
+    }
+    function both(names: var): string {
+        return names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+    }
     function many(count: real): string {
         return Math.round(count).toLocaleString(Qt.locale("en_US"), "f", 0);
     }

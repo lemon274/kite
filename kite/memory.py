@@ -1,6 +1,8 @@
 """How much of the card a model needs. Worked out from what the file says, so
 it can be shown before anything is loaded."""
 
+from pathlib import Path
+
 from .gguf import fact
 
 MIB = 1 << 20
@@ -40,3 +42,24 @@ def weights(meta, bytes_):
     normal memory, unless the model uses it for its output as well."""
     table = meta.get("kite.word_table", 0)
     return bytes_ - table if meta.get("kite.has_output") else bytes_
+
+
+# -------------------------------------------------- the PC's normal memory
+
+def all_of_it():
+    """How many bytes of normal memory this PC has; addons.free_memory() says what is left of it."""
+    return _kib("/proc/meminfo", "MemTotal")
+
+
+def held(pids):
+    """What these programs have of it that others can't get. Pages of a model's
+    file that Linux may drop again count as free, as they do in free_memory()."""
+    return sum(_kib(f"/proc/{pid}/status", "RssAnon", "RssShmem") for pid in pids)
+
+
+def _kib(file, *names):
+    try:
+        lines = Path(file).read_text().splitlines()
+        return sum(int(line.split()[1]) << 10 for line in lines if line.partition(":")[0] in names)
+    except (OSError, ValueError, IndexError):
+        return 0

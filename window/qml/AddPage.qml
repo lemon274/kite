@@ -10,6 +10,8 @@ ColumnLayout {
     property bool all: false    // every size, not only the ones worth reading about
     property string busy: ""
     property string problem: ""
+    readonly property var disk: kite.state.disk ?? null
+    function fits(bytes: real): bool { return !disk || bytes <= disk.room; }
     spacing: 20
 
     function look(text: string, then: var): void {
@@ -46,6 +48,7 @@ ColumnLayout {
     function start(): void { field.forceActiveFocus(); }
 
     Title { Layout.fillWidth: true; text: "What do you want to run?" }
+    Words { visible: !!page.disk; Layout.fillWidth: true; Layout.topMargin: -12; wrapMode: Text.Wrap; color: Look.soft; figures: true; text: page.disk ? "The disk has room for " + Say.size(page.disk.room) + " of models." : "" }
     Words { visible: page.problem !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; color: Look.warn; text: page.problem }
 
     GridLayout {
@@ -62,6 +65,7 @@ ColumnLayout {
                 required property string modelData
                 readonly property var one: (kite.state.suggestions ?? []).find(one => one.name === modelData) ?? ({ "sizes": [] })
                 readonly property var first: one.sizes[one.best ?? 0] ?? ({})
+                readonly property var here: win.models.find(model => model.name.split(":")[0] === one.name) ?? null
                 readonly property var coming: win.coming.find(other => other.name === one.name) ?? null
                 Layout.fillHeight: true
                 spacing: 6
@@ -73,14 +77,15 @@ ColumnLayout {
                     wrapMode: Text.Wrap
                     font.pixelSize: 13
                     lineHeight: 1.15
-                    color: tile.first.over > 0 && !tile.one.have && !tile.coming ? Look.warn : Look.faint
-                    text: tile.one.have ? "On this PC." : tile.coming ? "On its way." : tile.first.title + ", " + tile.first.text + ". " + tile.first.note + ". " + (tile.first.over > 0 ? Say.size(tile.first.over) + " more than is free on the card now. That part runs from normal memory, so it writes slower." : tile.one.spread ? "" : "Fits on your card.")
+                    color: (tile.first.over > 0 || !page.fits(tile.first.bytes ?? 0)) && !tile.one.have && !tile.coming ? Look.warn : Look.faint
+                    text: tile.one.have ? "On this PC." : tile.coming ? "On its way." : tile.first.title + ", " + tile.first.text + ". " + (tile.first.note ? tile.first.note + ". " : "") + (!page.fits(tile.first.bytes ?? 0) ? "The disk has no room for it." : tile.first.over > 0 ? Say.size(tile.first.over) + " more than is free on the card now. That part runs from normal memory, so it writes slower." : tile.one.spread ? "" : "Fits on your card.")
                 }
                 Item { Layout.fillHeight: true }
                 Row {
                     Layout.topMargin: 8
                     spacing: 8
                     Btn { visible: !tile.one.have && !!tile.coming; text: "Show it"; onClicked: win.show_("getting:" + tile.coming.id) }
+                    Btn { visible: !!tile.one.have && !!tile.here; text: "Open"; onClicked: win.show_(tile.here.id) }
                     Btn { visible: !tile.one.have && !tile.coming; kind: "strong"; text: "Get it"; enabled: !page.busy; onClicked: page.look(tile.one.name, value => page.get(value, value.best)) }
                     Btn { text: tile.one.have ? "Get another size" : "Other sizes"; enabled: !page.busy; onClicked: page.look(tile.one.name, null) }
                 }
@@ -99,10 +104,12 @@ ColumnLayout {
         }
         Repeater {
             model: page.found?.list ?? []
-            Btn {
+            ListRow {
                 required property var modelData
                 Layout.fillWidth: true
+                bare: true
                 text: modelData.repo
+                note: Say.about(modelData.downloads ?? 0) + " downloads"
                 onClicked: page.look(modelData.repo, null)
             }
         }
@@ -125,7 +132,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 implicitHeight: texts.implicitHeight + 20
                 radius: Look.tight
-                color: taken ? Look.raised : over.hovered ? "#1b1c21" : "transparent"
+                color: taken ? Look.raised : over.hovered ? Look.under : "transparent"
                 activeFocusOnTab: true
                 Keys.onSpacePressed: page.size = index
                 Keys.onReturnPressed: page.size = index
@@ -150,7 +157,8 @@ ColumnLayout {
                         Words { Layout.fillWidth: true; text: line.modelData.title; weight: 540; elide: Text.ElideRight }
                         Words { text: line.modelData.text; color: Look.soft; figures: true }
                     }
-                    Words { Layout.fillWidth: true; text: line.modelData.note; font.pixelSize: 13; color: Look.faint; wrapMode: Text.Wrap }
+                    Words { Layout.fillWidth: true; visible: text !== ""; text: line.modelData.note; font.pixelSize: 13; color: Look.faint; wrapMode: Text.Wrap }
+                    Words { Layout.fillWidth: true; visible: !page.fits(line.modelData.all ?? 0); text: "The disk has no room for it."; font.pixelSize: 13; color: Look.warn; wrapMode: Text.Wrap }
                 }
                 Ring { inset: 0; visible: line.activeFocus }
                 HoverHandler { id: over; cursorShape: Qt.PointingHandCursor }

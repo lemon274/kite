@@ -6,6 +6,8 @@ service only names and numbers: which model is wanted, and how fast it wrote.
 """
 
 import asyncio
+import hmac
+import ipaddress
 import json
 import os
 import re
@@ -38,7 +40,7 @@ class Door:
         self.paths, self.tables = paths, tables
         self.kite, self.report = addons.load(paths, without=without)
         self.by_id = {one.id: one for one in self.kite.settings}
-        self.state = {"models": [], "port": 0, "origins": [], "network": False, "called": [], "running": {}}
+        self.state = {"models": [], "port": 0, "origins": [], "network": False, "key": "", "called": [], "running": {}}
         self.asked, self.count, self.held, self.open = {}, 0, 0, 0
         self.active = {}   # request number -> (engine number, the connections to end)
         self.live = {}     # engine number -> pieces written since the last tick
@@ -138,6 +140,16 @@ class Door:
             raise http1.Bad(403, f"{origin[:200]} isn't allowed to use Kite. You can allow it in Kite's window.")
         return {"Access-Control-Allow-Origin": origin.encode("ascii", "ignore").decode(), "Vary": "Origin"}
 
+    def check_key(self, headers, peer):
+        """Other devices need the key, when there is one. This PC's own programs never do."""
+        key = self.state["key"]
+        if not key or ipaddress.ip_address(peer[0]).is_loopback:
+            return
+        kind, _, given = headers.get("authorization", "").partition(" ")
+        given = given.strip() if kind.lower() == "bearer" else headers.get("x-api-key", "")     # as OpenAI's API has it, or Anthropic's
+        if not hmac.compare_digest(given.encode(), key.encode()):
+            raise http1.Bad(401, "This Kite needs its key. It is in Kite's settings on that PC, under Other devices.")
+
     # ------------------------------------------------------------ a request
 
     async def serve(self, reader, writer):
@@ -155,7 +167,8 @@ class Door:
         try:
             if self.open > 64:
                 raise http1.Bad(503, "Too many requests at once.")
-            if not self.is_ours(writer.get_extra_info("peername")):
+            peer = writer.get_extra_info("peername")
+            if not self.is_ours(peer):
                 return
             found = await http1.read_head(reader)
             if not found:
@@ -170,12 +183,14 @@ class Door:
                 writer.write(http1.head(204, {**allowed, "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Max-Age": "600", "Connection": "close",
                                               "Access-Control-Allow-Headers": re.sub(r"[^\w, -]", "", headers.get("access-control-request-headers", "content-type"))}))
             elif method in ("GET", "HEAD"):
+                self.check_key(headers, peer)
                 writer.write(self.page(path, allowed))
             elif method != "POST":
                 raise http1.Bad(405, "Kite takes GET and POST.")
             elif path not in ENGINE:
                 raise http1.Bad(404, f"Kite has nothing at {path[:100]}. Apps use /v1/chat/completions.")
             else:
+                self.check_key(headers, peer)
                 if headers.get("expect", "").lower() == "100-continue":
                     writer.write(b"HTTP/1.1 100 Continue\r\n\r\n")
                 body = await http1.read_body(reader, headers, budget)

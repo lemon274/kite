@@ -55,9 +55,9 @@ class Control:
             writer.close()
 
     async def look_at_card(self):
-        """The card can't tell when its memory changes, so while a window is open it is asked."""
+        """Neither the card nor the PC can tell when its memory changes, so while a window is open they are asked."""
         while True:
-            await self.manager.card.look()
+            await asyncio.gather(self.manager.card.look(), self.manager.look_at_pc())
             self.manager.changed()
             await asyncio.sleep(3)
 
@@ -135,6 +135,8 @@ class Control:
             return None
         if what == "newer":
             return await manager.look_for_newer()
+        if what == "newer_kite":
+            return await manager.look_for_newer_kite()
         if what == "update":
             return await manager.get_newer()
         if what == "previous":

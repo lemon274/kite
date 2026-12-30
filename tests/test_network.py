@@ -56,6 +56,43 @@ class OtherDevices(World):
         self.assertIsNone(await self.from_outside())
         self.assertEqual((await self.chat("tiny-thinker-1b"))[0], 200)
 
+    @unittest.skipUnless(HERE, "this PC is on no network")
+    async def test_a_key_for_other_devices(self):
+        await self.turn(True)
+        self.kite.change("key", True)
+        key = self.kite.state()["network"]["key"]
+        self.assertGreaterEqual(len(key), 20)
+        self.assertEqual(json.loads(self.paths.settings.read_text())["key"], key)
+
+        async def settles(status, **headers):
+            for _ in range(50):
+                if (found := await self.from_outside(**headers)) == status:
+                    break
+                await asyncio.sleep(0.02)
+            self.assertEqual(found, status, headers)
+        await settles(401)
+        for headers in ({"Authorization": f"Bearer {key}x"}, {"Authorization": key}, {"Authorization": "Bearer "}, {"Authorization": f"Basic {key}"}, {"X-Api-Key": "ü"}, {"X-Api-Key": ""}):
+            self.assertEqual(await self.from_outside(**headers), 401, headers)
+        for headers in ({"Authorization": f"Bearer {key}"}, {"authorization": f"bearer {key}"}, {"X-Api-Key": key}):
+            self.assertEqual(await self.from_outside(**headers), 200, headers)
+        self.assertEqual((await self.chat("tiny-thinker-1b"))[0], 200)              # this PC needs none
+        self.assertEqual((await self.chat("tiny-thinker-1b"))[1]["headers"].get("authorization"), None)
+        # A chat is refused before a model is loaded for it.
+        await self.kite.unload()
+        reader, writer = await asyncio.open_connection(HERE, self.kite.port)
+        writer.write(self.request(body={"model": "tiny-thinker-1b"}, Host=f"{HERE}:{self.kite.port}"))
+        self.assertIn(b"401", (await reader.read(-1)).split(b"\r\n")[0])
+        writer.close()
+        self.assertEqual(self.kite.running, {})
+
+        self.kite.change("key", "new")
+        other = self.kite.settings["key"]
+        self.assertNotEqual(other, key)
+        await settles(401, Authorization=f"Bearer {key}")
+        await settles(200, Authorization=f"Bearer {other}")
+        self.kite.change("key", False)
+        await settles(200)
+
     async def test_a_loaded_model_stays(self):
         await self.chat("tiny-thinker-1b")
         [one] = self.kite.running.values()

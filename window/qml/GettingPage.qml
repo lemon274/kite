@@ -8,6 +8,7 @@ ColumnLayout {
     property bool wide: false
     readonly property var engine: one.engine ?? null
     readonly property bool files: (one.total ?? 0) > 0
+    readonly property bool still: !!one.error || !!one.paused     // nothing moves
     spacing: 20
 
     GridLayout {
@@ -57,7 +58,7 @@ ColumnLayout {
             implicitHeight: 6
             radius: 3
             color: Look.raised
-            Rectangle { width: parent.width * Math.min(1, step.part); height: 6; radius: 3; color: Look.accent; visible: width > 2; Behavior on width { NumberAnimation { duration: 300 } } }
+            Rectangle { width: parent.width * Math.min(1, step.part); height: 6; radius: 3; color: page.still ? Look.others : Look.accent; visible: width > 2; Behavior on width { NumberAnimation { duration: 300 } } }
         }
     }
     Card {
@@ -67,19 +68,20 @@ ColumnLayout {
             title: "The model"
             done: page.one.what === "here"
             part: (page.one.done ?? 0) / Math.max(1, page.one.total ?? 1)
-            note: page.one.what === "checking" ? "Checking that it arrived whole"
+            note: page.still ? Say.size(page.one.done ?? 0) + " of " + Say.size(page.one.total ?? 0) + ", stopped"
+                : page.one.what === "checking" ? "Checking that it arrived whole"
                 : page.one.what === "waiting" ? "The connection is gone. It goes on by itself."
-                : [Say.size(page.one.done ?? 0) + " of " + Say.size(page.one.total ?? 0), page.one.rate > 0 && !page.one.paused ? Math.round(page.one.rate / 1048576) + " MB/s" : ""].filter(part => part).join(", ")
+                : [Say.size(page.one.done ?? 0) + " of " + Say.size(page.one.total ?? 0), page.one.rate > 0 ? Math.round(page.one.rate / 1048576) + " MB/s" : ""].filter(part => part).join(", ")
         }
         Step {
             visible: !!page.engine
-            title: page.engine?.step === "waiting" ? "Its engine" : page.engine?.step === "engine" ? "llama.cpp, which runs it" : page.engine?.step === "here" ? "Its engine" : "Building its engine"
+            title: page.engine?.step === "waiting" ? "Its engine" : page.engine?.step === "engine" ? "llama.cpp, which runs it" : page.engine?.step === "here" || page.still ? "Its engine" : "Building its engine"
             done: page.engine?.step === "here"
             part: (page.engine?.done ?? 0) / Math.max(1, page.engine?.total ?? 1)
-            note: page.engine?.step === "waiting" ? "The connection is gone. It goes on by itself." : page.engine?.step === "engine" ? Say.size(page.engine.done) + " of " + Say.size(page.engine.total) : (page.engine?.done ?? 0) + " %"
+            note: page.still ? "Stopped" : page.engine?.step === "waiting" ? "The connection is gone. It goes on by itself." : page.engine?.step === "engine" ? Say.size(page.engine.done) + " of " + Say.size(page.engine.total) : (page.engine?.done ?? 0) + " %"
         }
         Words {
-            visible: !!page.engine && page.engine.step === "building"
+            visible: !!page.engine && page.engine.step === "building" && !page.still
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             font.pixelSize: 13
@@ -88,5 +90,5 @@ ColumnLayout {
         }
     }
     // A second size gets a name of its own, which is only known when it is here.
-    Connect { visible: !page.wide && !win.models.some(one => one.name === page.one.name && one.file !== page.one.file); name: page.one.name ?? "" }
+    Connect { visible: !page.wide && !win.models.some(one => one.name === page.one.name && one.file !== page.one.file); name: page.one.name ?? ""; here: false }
 }

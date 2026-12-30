@@ -14,7 +14,7 @@ check without one is checked there, on every change: see the Actions page.
 
 No administrator is needed. It gets a Python of its own and Qt, checks both, and
 puts Kite in the Start menu. Kite then starts by itself when you sign in. To
-update, do the same with a newer ZIP. To remove it, use **Installed apps** in
+update, do the same with a newer ZIP; Settings can look whether there is one. To remove it, use **Installed apps** in
 Windows' settings; models and settings stay.
 
 In a new terminal the `kite` command works as in the main README. `kite stop`
@@ -31,6 +31,8 @@ ends the service.
   what to type to get them. The other models need neither.
 - **Other devices:** when you turn that on, Windows asks whether Kite may change
   its firewall. It adds one rule, for private networks only.
+- **Memory:** what Kite uses of normal memory is counted as Windows counts it, with
+  the parts of a model's file that are in memory.
 - Add-ons go in `%APPDATA%\Kite\addons`. Those written for Linux work, if they
   use a release of llama.cpp or a fork of it on GitHub.
 

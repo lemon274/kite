@@ -6,6 +6,7 @@
 // or put only this file into ~/.pi/agent/extensions.
 //
 // With Kite on another PC, tell pi where: KITE_URL=http://192.168.1.20:8085/v1
+// and the key, if that Kite asks for one: KITE_KEY=...
 
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
@@ -13,6 +14,7 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const elsewhere = process.env.KITE_URL?.replace(/\/+$/, "");
+const key = process.env.KITE_KEY || "kite"; // most need none, and pi insists on something
 const HERE = "http://127.0.0.1:8085/v1";
 
 /** What `kite status --json` says, or nothing when Kite isn't here or isn't running. */
@@ -62,7 +64,9 @@ function entry(id: string, name: string, context = 32768, thinking?: string[], p
 async function find(signal?: AbortSignal) {
 	if (elsewhere) {
 		// Only the names are told over the network.
-		const answer = await fetch(`${elsewhere}/models`, { signal: signal ?? AbortSignal.timeout(5000) });
+		const answer = await fetch(`${elsewhere}/models`, { signal: signal ?? AbortSignal.timeout(5000), headers: { Authorization: `Bearer ${key}` } });
+		if (answer.status === 401) throw new Error(`The Kite at ${elsewhere} asks for its key. Set KITE_KEY to the one in its settings.`);
+		if (!answer.ok) return undefined;
 		const { data } = (await answer.json()) as { data: { id: string }[] };
 		return data.filter(({ id }) => !id.includes("@")).map(({ id }) => entry(id, id));
 	}
@@ -79,20 +83,26 @@ async function find(signal?: AbortSignal) {
 }
 
 export default async function (pi: ExtensionAPI) {
-	let models = await find().catch(() => undefined);
+	let wrong = "";
+	const look = (signal?: AbortSignal) =>
+		find(signal).then(
+			(found) => ((wrong = ""), found),
+			(error) => ((wrong = String(error?.message ?? "").startsWith("The Kite") ? error.message : ""), undefined),
+		);
+	let models = await look();
 	pi.registerProvider("kite", {
 		name: "Kite",
 		baseUrl: elsewhere ?? HERE,
-		apiKey: "kite", // Kite needs none, and pi insists
+		apiKey: elsewhere ? key : "kite",
 		api: "openai-completions",
 		models: models ?? [],
 		async refreshModels({ signal }) {
-			models = (await find(signal).catch(() => undefined)) ?? models;
+			models = (await look(signal)) ?? models;
 			return models ?? [];
 		},
 	});
 	pi.on("session_start", (_, ctx) => {
 		if (models?.length || !ctx.hasUI) return;
-		ctx.ui.notify(models ? "Kite has no models yet. Open Kite and get one." : `Kite doesn't answer${elsewhere ? ` at ${elsewhere}` : ""}. Is it running?`, "warning");
+		ctx.ui.notify(wrong ? wrong : models ? "Kite has no models yet. Open Kite and get one." : `Kite doesn't answer${elsewhere ? ` at ${elsewhere}` : ""}. Is it running?`, "warning");
 	});
 }

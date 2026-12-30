@@ -835,6 +835,28 @@ class Getting(World):
         self.assertIn("is removed", await kite("remove", "new-3b:q8_0", "--here"))
         self.assertEqual(len(self.kite.desk.all), 1)
 
+    async def test_the_key_from_the_terminal(self):
+        control = Control(self.kite)
+        await control.start()
+        self.addCleanup(control.server.close)
+
+        async def kite(*words):
+            run = await asyncio.create_subprocess_exec("/usr/bin/python3", "-B", "-c", f"import sys; sys.path.insert(0, {str(SOURCE)!r}); from kite import cli; cli.main(sys.argv[1:])", *words,
+                                                       stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+            return (await run.communicate())[0].decode().strip()
+
+        await kite("network", "key")
+        key = self.kite.settings["key"]
+        self.assertGreaterEqual(len(key), 20)
+        await kite("network", "key")
+        self.assertNotEqual(self.kite.settings["key"], key)
+        await kite("network", "no-key")
+        self.assertEqual(self.kite.settings["key"], "")
+        await self.kite.look_at_pc()
+        said = await kite("status")
+        self.assertRegex(said, r"(?m)^Memory\b")
+        self.assertRegex(said, r"(?m)^Disk\b")
+
     async def test_the_file_that_was_shown_is_the_one_that_comes(self):
         def found(names, **more):
             return {"title": "Some 30B", "missing": "", "by": "a", "repo": "a/Some-30B-GGUF", "kind": "llama", "best": 0, **more,
