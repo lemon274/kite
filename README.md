@@ -13,6 +13,8 @@ Open **Kite** from the app launcher, press **Get it**, and point an app at
 like OpenAI's API and needs no key. The model loads when an app asks for it, and
 leaves the card after 15 minutes without a request.
 
+**On Windows 11** it installs in two steps: see [windows/README.md](windows/README.md).
+
 ## From the terminal
 
 ```
