@@ -153,6 +153,20 @@ also needs `cuda`, `cmake`, `git` and `gcc`. Everything goes to `~/.local`:
 
 `bin/install --remove` takes it away again and leaves models and settings alone.
 
+## With pi
+
+[pi](https://pi.dev) gets all of Kite's models with one line, on Linux and Windows:
+
+```
+pi install git:github.com/lemon274/kite
+```
+
+Start pi again and choose one with `/model`. Each comes with the context, thinking
+and pictures it has in Kite, and what you add to Kite later is there the next time
+pi starts. pi needs room to work: give the model a context of 64K or more in Kite if
+the card allows it. For a Kite on another PC, set `KITE_URL` to its address, such as
+`http://192.168.1.20:8085/v1`; pi then learns only the names.
+
 ## On Windows
 
 This page is about Linux, which Kite is made for. It runs on Windows too, except
