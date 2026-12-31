@@ -7,12 +7,13 @@ of them. That is all it does: no chat window, and nothing is ever saved.
 - **Glimmer 1.5**, Meta's 30B model for code
 - **NemoChonk Nano**, Mistral's 95B model, which lives mostly in normal memory
 - **Qwen4 35B**, Alibaba's, with a size for a card of 16 GB and one for a card of 8 GB
+- **Agnes 3.1 Flash**, Agnes AI's 42B model for code and tools
 - any other model llama.cpp can run
 
 Open **Kite** from the app launcher, press **Get it**, and point an app at
-`http://127.0.0.1:8085/v1` with the name `dory-2.0`, `glimmer-1.5`, `nemochonk` or `qwen4`. It works
-like OpenAI's API and needs no key. The model loads when an app asks for it, and
-leaves the card after 15 minutes without a request.
+`http://127.0.0.1:8085/v1` with the name `dory-2.0`, `glimmer-1.5`, `nemochonk`, `qwen4` or
+`agnes-3.1`. It works like OpenAI's API and needs no key. The model loads when an app
+asks for it, and leaves the card after 15 minutes without a request.
 
 **On Windows 11** it installs in two steps: see [windows/README.md](windows/README.md).
 
@@ -85,7 +86,7 @@ What `setup(kite)` can call:
 | | |
 |---|---|
 | `kite.setting(key, title, choices, ...)` | A choice for each model. `args(value, model)` gives options for the engine, or nothing, and changing it reloads the model. `request(value, request)` changes each request, without a reload. `models` says which models have it, `more=True` puts it under Advanced, `names=True` lists `model@choice` for apps, `table` adds rows that compare the choices. |
-| `kite.engine(key, title, source, kinds)` | A program that runs models: `Release(...)` for ready-made files on GitHub, `Git(...)` for one to build. With `instead=True` it stands beside the usual engine, for whoever chooses it. `command(model, socket, flags)` is for a program that isn't llama.cpp, as in `addons/strata.py`. |
+| `kite.engine(key, title, source, kinds)` | A program that runs models: `Release(...)` for ready-made files on GitHub, `Git(...)` for one to build. `models` narrows its kinds down. With `instead=True` it stands beside the usual engine, for whoever chooses it. `command(model, socket, flags)` is for a program that isn't llama.cpp, as in `addons/strata.py`. |
 | `kite.flags(kinds, make)` | Options a kind of model always starts with. |
 | `kite.sampling(kinds, advise)` | The temperature and the like that the maker advises, when that depends on the choices. |
 | `kite.memory(kinds, count)` | How much of the card a chat takes, when Kite's own sum isn't right for it. |
@@ -158,6 +159,15 @@ one that is partly in normal memory it was no faster here, or slower.
 
 Both were measured on a card of 16 GB. Kept to what a card of 8 GB has,
 UD-IQ4_XS wrote 62–79 tokens/s.
+
+Agnes 3.1 Flash is built like Qwen4, and llama.cpp runs it the same way. Agnes AI has no files for
+llama.cpp of its own, so Kite gets [Preyazz's](https://huggingface.co/Preyazz/Agnes-3.1-Flash-GGUF).
+Kite hasn't measured it, and doesn't offer Strata for it.
+
+| Agnes 3.1 Flash | for a card of | and normal memory of | download |
+|---|---|---|---|
+| Q6_K | 16 GB | 64 GB | 54.3 GB |
+| IQ3_M | 8 GB | 32 GB | 30.6 GB |
 
 NemoChonk and Qwen4 have a second engine, [Strata](https://github.com/Niko1221/Strata). Under
 Settings, Engine, you choose which one runs it. Strata is a download of 720 MB for NemoChonk and 940 MB for Qwen4, and

@@ -44,6 +44,7 @@ class Engine:
     title: str
     source: Any
     kinds: list = None        # model kinds it is here for; None: whatever it can read
+    models: Callable = None   # a function of the model, when not all of those kinds will do
     command: Callable = None  # (model, socket, flags) -> its command line; None: llama-server's
     llama: bool = True        # takes llama.cpp's options
     instead: bool = False     # beside the usual one: only for models the user chooses it for
@@ -72,10 +73,11 @@ class Setting:
     names: bool = False       # list model@choice for apps that only offer a list
     offers: Callable = None   # (value, model) -> False hides a choice for this model
     addon: str = ""
+    number: int = 0           # of those with this key in this add-on, which may have one for each kind of model
 
     @property
     def id(self):
-        return f"{self.addon}.{self.key}"
+        return f"{self.addon}.{self.key}" + (f".{self.number}" if self.number else "")
 
     @property
     def named(self):
@@ -129,7 +131,7 @@ class Kite:
             source.commit, source.options = str(source.commit), texts(source.options)
         else:
             source.tag, source.files = str(source.tag), texts(source.files)
-        functions(key, command=more.get("command"))
+        functions(key, command=more.get("command"), models=more.get("models"))
         more["note"], more["size"] = text(more.get("note")), text(more.get("size"))
         self._replace(self.engines, Engine(key, str(title), source, texts(kinds), **more))
 
@@ -150,7 +152,8 @@ class Kite:
         more["help"] = text(more.get("help"))
         more["notes"] = {str(label): text(note) for label, note in dict(more.get("notes") or {}).items()}
         more["table"] = [[text(cell) for cell in row] for row in more.get("table") or []]
-        self.settings.append(Setting(str(key), str(title), choices, default, addon=self.addon, **more))
+        number = sum(one.addon == self.addon and one.key == str(key) for one in self.settings)
+        self.settings.append(Setting(str(key), str(title), choices, default, addon=self.addon, number=number, **more))
 
     def flags(self, kinds, make):
         """Options a kind of model always starts with: make(model, chosen) -> {"--option": value}."""
@@ -390,6 +393,11 @@ def template(body, **values):
     """Switches for the model's chat template; the app's own win."""
     own = body.get("chat_template_kwargs")
     body["chat_template_kwargs"] = {**values, **(own if isinstance(own, dict) else {})}
+
+
+def called(model, word):
+    """Whether its file has this word in its name, or says so of itself: for models of one kind that differ in small things."""
+    return any(word in str(name).lower() for name in (model.meta.get("general.name", ""), model.path.name))
 
 
 def advice(kite, model, chosen):

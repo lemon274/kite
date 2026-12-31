@@ -194,6 +194,29 @@ class Tabled(World):
             await self.kite.ready(model, by_user=True)
 
 
+class Agnes(World):
+    """Of the same kind as Qwen4, with a few differences."""
+    models = ("agnes", "tabled")
+
+    def model(self):
+        return self.kite.model("agnes-3.1")
+
+    async def test_it_starts_as_qwen4_does(self):
+        flags = self.kite.plan(self.model())[2]
+        self.assertEqual((self.model().title, self.model().table), ("Agnes 3.1 Flash", 11 * GB))
+        self.assertEqual({name: flags.get(name) for name in ("--moe-cache-fit", "--lazy-mode", "--load-mode", "--temp", "--top-p", "--top-k")},
+                         {"--moe-cache-fit": True, "--lazy-mode": "on", "--load-mode": "mmap", "--temp": 1.0, "--top-p": 0.95, "--top-k": 20})
+
+    async def test_it_thinks_longest_unless_told_otherwise(self):
+        for name, said, meant in (("agnes-3.1", {}, "xhigh"), ("agnes-3.1", {"reasoning_effort": "medium"}, "high"), ("agnes-3.1@short", {}, "low"), ("agnes-3.1@off", {}, None), ("qwen4", {}, "high")):
+            _, answer = await self.chat(name, **said)
+            self.assertEqual(answer["body"]["chat_template_kwargs"], {"enable_thinking": True, "reasoning_effort": meant} if meant else {"enable_thinking": False}, name)
+            self.assertNotIn("presence_penalty", answer["body"])      # that is Qwen's
+
+    async def test_strata_is_for_qwen4_only(self):
+        self.assertEqual([[one.key for one in self.kite.engines_for(model)] for model in (self.model(), self.kite.model("qwen4"))], [["llama"], ["llama", "strata-qwen4"]])
+
+
 class Parts(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "Windows has another list")
     def test_what_an_engine_started_from_a_second_thread_is_its_own(self):
