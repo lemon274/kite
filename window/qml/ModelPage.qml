@@ -14,6 +14,8 @@ ColumnLayout {
     readonly property var visibleKeys: (model.settings ?? []).filter(one => !one.more).map(one => one.key)
     readonly property var moreKeys: (model.settings ?? []).filter(one => one.more).map(one => one.key)
     readonly property var coming: model.engine?.getting ?? null // its engine, on its way
+    readonly property bool meanwhile: !!coming && !!model.engine?.ready // it was chosen instead of the one it runs on until then
+    readonly property bool several: (model.engine?.here ?? 1) > 1
     // Other models that make way when this one is loaded, and when it was last used.
     readonly property string makeWay: (model.leaves ?? []).length ? " " + Say.both(model.leaves) + (model.leaves.length > 1 ? " leave" : " leaves") + " the card for it then." : ""
     readonly property string used: model.used ? " Last used " + Say.moment(model.used) + "." : ""
@@ -68,11 +70,11 @@ ColumnLayout {
                         switch (page.how) {
                         case "loading": return "Loading, " + m.loading_for + " s." + (m.loads_in ? " Last time it took " + Math.round(m.loads_in) + " s." : "");
                         case "writing": return (page.live > 0 ? "Writing, " + page.live + " tokens/s" : "Reading what the app sent") + (m.busy > 1 ? ". " + m.busy + " requests at once" : "");
-                        case "measuring": return "Writing a made-up text to measure its speed";
+                        case "measuring": return "Reading and writing a made-up text to measure its speed" + (page.several ? " on " + m.running.engine : "");
                         case "leaving": return "Leaving the card after the reply under way";
                         case "ready": return "Ready." + page.used + (quiet === "0" ? " Stays on the card until you unload it or another model needs the room." : m.quiet_in >= 0 && m.quiet_in < Number(quiet) * 60 - 60 ? " Leaves the card in " + Say.lasting(m.quiet_in) + " if no app needs it." : " Leaves the card after " + kite.state.settings.quiet_choices[quiet] + " without a request.");
                         }
-                        if (page.coming)
+                        if (page.coming && !page.meanwhile)
                             return page.coming.error ? page.coming.error : page.coming.engine?.step === "waiting" ? "Its engine waits for the internet." : "Getting its engine ready" + (page.coming.left ? ", about " + Say.lasting(Math.max(60, page.coming.left)) + " left." : ".");
                         if (!m.engine?.title)
                             return "It can't run now.";
@@ -86,11 +88,12 @@ ColumnLayout {
         Row {
             Layout.alignment: Qt.AlignTop
             spacing: 8
-            Btn { visible: page.how === "ready"; text: "Measure speed"; hint: "Writes a made-up text for a few seconds"; onClicked: win.ask({ "do": "measure", "model": page.model.id }) }
+            Btn { visible: page.how === "ready"; text: "Measure speed"; hint: "Reads and writes a made-up text for a few seconds"; onClicked: win.ask({ "do": "measure", "model": page.model.id }) }
+            Btn { visible: page.several && (page.how === "ready" || page.how === "off"); text: "Compare engines"; hint: "Loads it on each of its engines and measures them there five times, in one or two minutes"; onClicked: win.ask({ "do": "compare", "model": page.model.id }) }
             Btn { visible: page.there; text: "Unload"; hint: "Takes this model off the card. Shift+Esc takes all of them off."; onClicked: win.ask({ "do": "unload", "model": page.model.id }) }
             Btn { visible: page.how === "loading"; text: "Stop"; onClicked: win.ask({ "do": "unload", "model": page.model.id }) }
             Btn { visible: page.how === "off" && !!page.model.engine?.ready; kind: "strong"; text: "Load"; hint: "Ctrl+Enter." + page.makeWay; onClicked: win.load(page.model.id) }
-            Btn { visible: page.how === "off" && !!page.model.engine?.title && !page.model.engine.ready && (!page.coming || page.coming.error !== ""); kind: "strong"; text: page.coming ? "Try again" : "Get it"; onClicked: win.ask({ "do": "engine", "model": page.model.id }) }
+            Btn { visible: page.how === "off" && !!page.model.engine?.title && !page.model.engine.ready && (!page.coming || page.coming.error !== "") || page.meanwhile && page.coming.error !== ""; kind: page.meanwhile ? "" : "strong"; text: page.coming ? "Try again" : "Get it"; onClicked: win.ask({ "do": "engine", "model": page.model.id }) }
             Btn { visible: !!page.coming && !page.coming.total; text: "Cancel"; onClicked: win.ask({ "do": "cancel", "getting": page.coming.id }) }
         }
     }
@@ -103,6 +106,14 @@ ColumnLayout {
         radius: 3
         color: Look.raised
         Rectangle { width: parent.width * (parent.step?.done ?? 0) / Math.max(1, parent.step?.total ?? 1); height: 6; radius: 3; color: Look.accent; visible: width > 2 }
+    }
+    Words {
+        visible: page.meanwhile
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        color: page.coming?.error ? Look.warn : Look.soft
+        text: !page.coming ? "" : page.coming.error ? page.model.engine.chosen + " didn't come: " + page.coming.error
+            : "Getting " + page.model.engine.chosen + (page.coming.engine?.step === "waiting" ? ", which waits for the internet" : page.coming.left ? ", about " + Say.lasting(Math.max(60, page.coming.left)) + " left" : "") + ". Until then it runs on " + page.model.engine.title + "."
     }
     Repeater {
         model: (kite.state.troubles ?? []).filter(one => one.model === "" || one.model === "card" || one.model === page.model.id)
@@ -184,7 +195,7 @@ ColumnLayout {
             text: {
                 const m = page.model, need = m.need ?? {}, on = m.running ?? {};
                 // An app may have asked for other ones, or there was no room for the new ones.
-                const other = page.how === "ready" || page.how === "writing" ? (m.settings ?? []).filter(one => one.reloads && one.key in on && on[one.key] !== one.value) : [];
+                const other = page.how === "ready" || page.how === "writing" ? (m.settings ?? []).filter(one => one.reloads && one.key in on && on[one.key] !== one.value && !(one.key === "engine" && page.meanwhile)) : [];
                 if (other.length)
                     return "On the card now: " + other.map(one => one.title + " " + on[one.key]).join(", ") + ". What is chosen here counts from the next load.";
                 if (m.spread)

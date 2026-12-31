@@ -23,7 +23,7 @@ import world  # noqa: E402
 from kite_windows import engine  # noqa: E402
 
 # The made-up engine is a Python file. Here it gets a port and a key, as the real one does.
-for linux, windows in ((' s = socket.socket(socket.AF_UNIX); s.bind(flag("--host"))'.strip(), 's = socket.socket(); s.bind((flag("--host"), int(flag("--port"))))'),
+for linux, windows in ((' s = socket.socket(socket.AF_UNIX); s.bind(flag("--host"))'.strip(), 's = socket.socket(); at = flag("--host").split(":"); s.bind((at[0], int(at[1] if at[1:] else flag("--port"))))'),
                        ("REACH = reach()", "REACH = []"),
                        ('"flags": flags,', '"flags": [word.replace(chr(92), "/") for word in flags],'),
                        ("    said = body.decode", '    if headers.get("authorization") != "Bearer " + os.environ["LLAMA_API_KEY"]: return answer({"error": "no key"}, "401 Unauthorized")\n    del headers["authorization"]\n    said = body.decode')):

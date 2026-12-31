@@ -1,6 +1,7 @@
 """Mistral's Mistral 5 Nano, or NemoChonk: 95B, of which each word uses only 7B.
 Far larger than the card, so its experts live in normal memory and the busy
-ones on the card; see "experts" in llama.py. The official llama.cpp runs it."""
+ones on the card; see "experts" in llama.py. The official llama.cpp runs it, and
+so does Strata, see strata.py."""
 
 from kite.addons import take_effort
 
@@ -9,7 +10,7 @@ LEVELS = {"Short": "low", "Long": "high", "Longest": "max"}
 
 
 def setup(kite):
-    kite.setting("thinking", "Thinking", LEVELS, default="Long", models=KINDS, names=True,
+    kite.setting("thinking", "Thinking", LEVELS, default="Long", models=KINDS, names=True, engine=None,
                  help="How long it works things out before it answers. It can't be switched off. Mistral advises Long for most things. Used when an app doesn't say.",
                  request=think)
 

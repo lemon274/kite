@@ -155,8 +155,16 @@ class Desk:
             await self.manager.scan()
             if self.all.pop(one.id, None):       # not when it was cancelled just now
                 self._arrived(one)
+                if one.engine:
+                    self.manager.spawn(self._change_over())
         self.save()
         self.manager.changed()
+
+    async def _change_over(self):
+        try:
+            await self.manager.engine_here()
+        except Problem:
+            pass                                 # the window says so by itself
 
     def _arrived(self, one):
         """Its real name comes from the file, so it is only known now."""

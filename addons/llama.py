@@ -12,7 +12,7 @@ def setup(kite):
         "ggml-org/llama.cpp", "b13712",
         ["llama-*-bin-ubuntu-cuda-13*-x64.tar.gz", "cudart-llama-*-bin-ubuntu-cuda-13*-x64.tar.gz"]))
 
-    kite.setting("context", "Context", SIZES, default="32K",
+    kite.setting("context", "Context", SIZES, default="32K", engine=None,
                  help="How much of a chat it can remember. Longer takes more of the card.",
                  notes={label: f"about {round(size * 0.75, -2 if size < 60000 else -3):,.0f} words" for label, size in SIZES.items()},
                  offers=lambda size, model: size <= (model.longest or 32768),

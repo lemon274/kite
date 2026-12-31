@@ -25,6 +25,7 @@ class Release:
     tag: str
     files: list
     program: str = "llama-server"
+    whole: bool = False       # keeps its folders, for a program that isn't llama.cpp
 
 
 @dataclass
@@ -45,6 +46,10 @@ class Engine:
     kinds: list = None        # model kinds it is here for; None: whatever it can read
     command: Callable = None  # (model, socket, flags) -> its command line; None: llama-server's
     llama: bool = True        # takes llama.cpp's options
+    instead: bool = False     # beside the usual one: only for models the user chooses it for
+    spread: bool = False      # keeps a model's experts in normal memory by itself, and the busy ones on the card
+    note: str = ""            # what choosing it brings
+    size: str = ""            # of the download, said until it is here
 
 
 @dataclass
@@ -120,6 +125,7 @@ class Kite:
         else:
             source.tag, source.files = str(source.tag), texts(source.files)
         functions(key, command=more.get("command"))
+        more["note"], more["size"] = text(more.get("note")), text(more.get("size"))
         self._replace(self.engines, Engine(key, str(title), source, texts(kinds), **more))
 
     def setting(self, key, title, choices, default=None, **more):

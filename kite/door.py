@@ -10,6 +10,7 @@ import hmac
 import ipaddress
 import json
 import os
+import random
 import re
 import socket
 import sys
@@ -393,21 +394,27 @@ class Door:
         self.tell(speed=engine, numbers=numbers)
 
     async def measure(self, number, socket_path, name):
-        """Has the model write a made-up text, for its speed."""
-        body = {"model": name, "messages": [{"role": "user", "content": STORY}], "max_tokens": 256, "stream": False}
-        result = {}
-        try:
+        """Has the model read a long made-up text and write one, for its speed."""
+        async def ask(text, most):
+            body = {"model": name, "messages": [{"role": "user", "content": text}], "max_tokens": most, "stream": False}
             reader, writer = await asyncio.open_unix_connection(socket_path, limit=1 << 20)
             raw = json.dumps(body).encode()
             writer.write(b"POST /v1/chat/completions HTTP/1.1\r\nHost: kite\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(raw) + raw)
-            self.live[number] = 0
-            found = TIMINGS.findall(await asyncio.wait_for(reader.read(-1), 180))
+            found = TIMINGS.findall(await asyncio.wait_for(reader.read(-1), 90))
             writer.close()
-            result = json.loads(found[-1]) if found else {}
-        except (OSError, ValueError, asyncio.TimeoutError):
+            return {key: float(value) for key, value in (json.loads(found[-1]) if found else {}).items() if key in ("predicted_n", "predicted_per_second", "prompt_n", "prompt_ms", "cache_n")}
+
+        numbers = {}
+        self.live[number] = 0
+        try:
+            # Each time another text, or it would still know the last one.
+            read = await ask(" ".join(random.choices(STORY.split(), k=3000)) + " What is this about?", 8)
+            numbers = await ask(STORY, 256)
+            numbers["reads"] = read["prompt_n"] * 1000 / read["prompt_ms"]
+        except (OSError, ValueError, KeyError, ZeroDivisionError, asyncio.TimeoutError):
             pass
         self.live.pop(number, None)
-        self.tell(measured=number, speed_found=result.get("predicted_per_second"), numbers={key: float(value) for key, value in result.items() if key in ("predicted_n", "predicted_per_second", "prompt_n", "prompt_ms", "cache_n")})
+        self.tell(measured=number, numbers=numbers)
 
 
 def is_locked_in():
