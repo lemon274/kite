@@ -253,14 +253,14 @@ private slots:
     void whatThisPCIsGoodForIsSaid() {
         open("empty", 1080, 900);
         QVariantMap next = state("empty");
-        next["card"] = QVariantMap{{"name", "RTX 4080 SUPER"}, {"total", 17179869184.0}, {"free", 1e10}, {"ours", 0}, {"others", QVariantList{}}};
-        next["memory"] = QVariantMap{{"total", 64424509440.0}, {"free", 4e10}, {"ours", 0}};
+        next["card"] = QVariantMap{{"name", "RTX 5080"}, {"total", 17179869184.0}, {"free", 1e10}, {"ours", 0}, {"others", QVariantList{}}};
+        next["memory"] = QVariantMap{{"total", 68719476736.0}, {"free", 4e10}, {"ours", 0}};
         next["largest"] = QVariantMap{{"whole", QVariantMap{{"bytes", 14431090114.0}, {"scale", 25}}}, {"experts", QVariantMap{{"bytes", 59787624727.0}, {"scale", 105}}}};
         kite->show(next);
-        QVERIFY(says("Your RTX 4080 SUPER can run models of up to 13 GB, about 25B. With your 60 GB of memory, a mixture of experts can be up to 56 GB, about 105B."));
+        QVERIFY(says("Your RTX 5080 can run models of up to 13 GB, about 25B. With your 64 GB of memory, a mixture of experts can be up to 56 GB, about 105B."));
         next["largest"] = QVariantMap{{"whole", QVariantMap{{"bytes", 14431090114.0}, {"scale", 25}}}, {"experts", QVariant()}};
         kite->show(next);
-        QVERIFY(says("Your RTX 4080 SUPER can run models of up to 13 GB, about 25B."));
+        QVERIFY(says("Your RTX 5080 can run models of up to 13 GB, about 25B."));
     }
 
     void eachSizeSaysWhetherItFits() {
@@ -439,15 +439,15 @@ private slots:
         open("ready", 1080, 900);
         const double gb = 1073741824;
         QVariantMap next = state("ready");
-        next["memory"] = QVariantMap{{"total", 60.4 * gb}, {"free", 10.2 * gb}, {"ours", 32.9 * gb}};
+        next["memory"] = QVariantMap{{"total", 64.4 * gb}, {"free", 10.2 * gb}, {"ours", 32.9 * gb}};
         kite->show(next);
         double right = 0, edge = 0;
         each(window->contentItem(), [&](QQuickItem *item) {
             const QString text = item->property("text").toString();
             const double end = item->mapToScene(QPointF(item->width(), 0)).x();
-            if (text == "Others 17.3 GB")
+            if (text == "Others 21.3 GB")
                 right = end;
-            if (text == "10.2 of 60 GB free")
+            if (text == "10.2 of 64 GB free")
                 edge = end;
         });
         QVERIFY2(right > 0 && right <= edge, qPrintable(QString("%1 %2").arg(right).arg(edge)));

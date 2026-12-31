@@ -60,7 +60,8 @@ class Spread(World):
         self.assertIn("tiny-thinker-1b", [one.model.name for one in self.kite.running.values()])
 
     async def test_a_neighbour_leaves_for_it_when_that_is_allowed(self):
-        real, manager_module.program = manager_module.program, lambda pid: ("ai-studio-model.service", "llama-server")
+        real, manager_module.program = manager_module.program, lambda pid: ("example.service", "llama-server")
+        self.kite.kite.neighbour("example.service", "Another app", "example unload")
         freed = []
 
         async def free(command):
@@ -191,6 +192,29 @@ class Tabled(World):
         addons.free_memory = lambda: 24 * GB             # of 17 GB of experts and 8 beside them
         with self.assertRaisesRegex(Problem, "Strata needs 25.0 GB of normal memory for Qwen4 35B, and only 24.0 GB is free"):
             await self.kite.ready(model, by_user=True)
+
+
+class Agnes(World):
+    """Of the same kind as Qwen4, with a few differences."""
+    models = ("agnes", "tabled")
+
+    def model(self):
+        return self.kite.model("agnes-3.1")
+
+    async def test_it_starts_as_qwen4_does(self):
+        flags = self.kite.plan(self.model())[2]
+        self.assertEqual((self.model().title, self.model().table), ("Agnes 3.1 Flash", 11 * GB))
+        self.assertEqual({name: flags.get(name) for name in ("--moe-cache-fit", "--lazy-mode", "--load-mode", "--temp", "--top-p", "--top-k")},
+                         {"--moe-cache-fit": True, "--lazy-mode": "on", "--load-mode": "mmap", "--temp": 1.0, "--top-p": 0.95, "--top-k": 20})
+
+    async def test_it_thinks_longest_unless_told_otherwise(self):
+        for name, said, meant in (("agnes-3.1", {}, "xhigh"), ("agnes-3.1", {"reasoning_effort": "medium"}, "high"), ("agnes-3.1@short", {}, "low"), ("agnes-3.1@off", {}, None), ("qwen4", {}, "high")):
+            _, answer = await self.chat(name, **said)
+            self.assertEqual(answer["body"]["chat_template_kwargs"], {"enable_thinking": True, "reasoning_effort": meant} if meant else {"enable_thinking": False}, name)
+            self.assertNotIn("presence_penalty", answer["body"])      # that is Qwen's
+
+    async def test_strata_is_for_qwen4_only(self):
+        self.assertEqual([[one.key for one in self.kite.engines_for(model)] for model in (self.model(), self.kite.model("qwen4"))], [["llama"], ["llama", "strata-qwen4"]])
 
 
 class Parts(unittest.TestCase):

@@ -56,7 +56,7 @@ ColumnLayout {
                     radius: 4
                     color: page.there ? Look.good : page.how === "off" ? Look.edge : Look.accent
                     // In steps: the processor draws this window, and while it fades that is the whole
-                    // window for each picture on the screen. On one of 240 Hz that took nearly two cores,
+                    // window for each picture on the screen. On a fast one that took nearly two cores,
                     // which a model that partly runs on the processor needs itself.
                     SequentialAnimation on opacity {
                         running: page.how === "loading" || page.how === "writing"

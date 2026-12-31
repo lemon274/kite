@@ -3,6 +3,10 @@
 Each release has its part here, and what starts with a dash is also shown in
 Kite's Settings. The number is the one in `kite/__init__.py`.
 
+## 1.8
+
+- Agnes 3.1 Flash is among the models Kite suggests, with a size for a card of 16 GB and one for a card of 8 GB.
+
 ## 1.7
 
 - Kite's own window hardly needs the processor any more while a model loads or writes. On a fast screen it took up to two cores.

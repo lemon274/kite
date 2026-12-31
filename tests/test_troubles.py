@@ -300,7 +300,8 @@ class AtOnce(World):
             await self.card.look()
 
         self.kite._free = free
-        real, manager_module.program = manager_module.program, lambda pid: {1: ("ai-studio-model.service", "x"), 2: ("", "Blender")}[pid]
+        real, manager_module.program = manager_module.program, lambda pid: {1: ("example.service", "x"), 2: ("", "Blender")}[pid]
+        self.kite.kite.neighbour("example.service", "Another app", "example unload")
         self.addCleanup(setattr, manager_module, "program", real)
         await self.chat("tiny-thinker-1b")
         self.card.others = [(1, 6 * GB), (2, 3 * GB)]
@@ -315,7 +316,7 @@ class AtOnce(World):
         await self.kite.unload()
         status, found = await asyncio.wait_for(self.chat("vast-90b"), 5)
         self.assertEqual(status, 503)
-        self.assertIn("Local AI Studio is using 6.0 GB", found["error"]["message"])
+        self.assertIn("Another app is using 6.0 GB", found["error"]["message"])
 
 
 MISTAKES = {

@@ -157,6 +157,8 @@ class World(unittest.IsolatedAsyncioTestCase):
             "large": lambda: gguf(self.paths.models / "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF/NemoChonk-Nano-IQ2_S.gguf", "nemochonk", 32 * GB, experts=30 * GB, **usual),
             "tabled": lambda: [gguf(self.paths.models / f"unsloth/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-UD-IQ4_XS-0000{i}-of-00002.gguf", "qwen4exp", size * GB, experts, table, nextn_predict_layers=1, **{**usual, "tokenizer.chat_template": "{% if enable_thinking %}"})
                                for i, size, experts, table in ((1, 20, 17 * GB, 0), (2, 12, 0, 11 * GB))],
+            "agnes": lambda: gguf(self.paths.models / "Preyazz/Agnes-3.1-Flash-GGUF/Agnes-3.1-Flash-IQ3_M.gguf", "qwen4exp", 30 * GB, table=11 * GB, nextn_predict_layers=1, expert_count=256,
+                                  **{**usual, "block_count": 49, "general.name": "Agnes-3.1-Flash", "tokenizer.chat_template": "{% if enable_thinking %}"}),
             "broken": lambda: gguf(self.paths.models / "someone/Broken-9B-GGUF/Broken-9B-Q4_K_M.gguf", "zzz", 2 * GB, **usual),
         }
         for name in self.models:

@@ -248,7 +248,7 @@ class Manager:
             except Exception:              # nothing here runs it, or an add-on's mistake; the window says which
                 settings = []
             options = {one.key: one.labels(model) for one in settings if one.args or one.request}
-            if settings and len(here := [one.title for one in self.engines_for(model.kind) if self.build_of(one)]) > 1:
+            if settings and len(here := [one.title for one in self.engines_for(model) if self.build_of(one)]) > 1:
                 options["engine"] = here
             names = [f"{model.name}@{plain(label)}" for one in settings if one.names for label in one.labels(model)]
             rows.append({"id": model.id, "name": model.name, "also": model.also, "options": options, "names": names, "title": model.title, **self._for_apps(model, settings)})
@@ -383,9 +383,9 @@ class Manager:
             raise Problem("There is no engine for this model: its add-on is missing or has a mistake.")
         return (special or usual)[-1]
 
-    def engines_for(self, kind):
+    def engines_for(self, model):
         """The usual one, and those the user can choose instead."""
-        return [self.engine_for(kind)] + [one for one in self.kite.engines if one.instead and (one.kinds is None or kind in one.kinds)]
+        return [self.engine_for(model.kind)] + [one for one in self.kite.engines if one.instead and (one.kinds is None or model.kind in one.kinds) and (one.models is None or one.models(model))]
 
     def _coming(self, key):
         """The download that brings this engine, if there is one."""
@@ -393,12 +393,12 @@ class Manager:
 
     def engine_chosen(self, model):
         """The one the user chose for this model. One that isn't here and isn't on its way either doesn't count."""
-        usual, *others = self.engines_for(model.kind)
+        usual, *others = self.engines_for(model)
         return next((one for one in others if one.title == self.saved(model).get("engine") and (self.build_of(one) or self._coming(one.key))), usual)
 
     def engine_of(self, model, chosen=None):
         """The one it runs on now: what the app asks for, or the user's choice, as far as it is here."""
-        ours = self.engines_for(model.kind)
+        ours = self.engines_for(model)
         for one in [*(one for one in ours if one.title == (chosen or {}).get("engine")), self.engine_chosen(model)]:
             if self.build_of(one):
                 return one
@@ -440,7 +440,7 @@ class Manager:
         engine = self.engine_of(model, chosen)
         settings = self.settings_of(model, engine)
         labels = addons.chosen_for(model, settings, self.saved(model), chosen)
-        if len(self.engines_for(model.kind)) > 1:
+        if len(self.engines_for(model)) > 1:
             labels["engine"] = engine.title
         return settings, labels, *self._reckon(model, engine, settings, labels)
 
@@ -796,7 +796,7 @@ class Manager:
 
     async def compare(self, model):
         """The speed of each engine this model has here, one after the other. Then all is as it was."""
-        engines_, was = [one for one in self.engines_for(model.kind) if self.build_of(one)], any(one.model.id == model.id for one in self.running.values())
+        engines_, was = [one for one in self.engines_for(model) if self.build_of(one)], any(one.model.id == model.id for one in self.running.values())
         began, found = time.monotonic(), {}
         try:
             for engine in engines_:
@@ -944,13 +944,13 @@ class Manager:
 
     async def _set_engine(self, model, title):
         """One that isn't here yet is fetched first, and until then the model runs on the one it had."""
-        engine = next((one for one in self.engines_for(model.kind) if one.title == title), None)
+        engine = next((one for one in self.engines_for(model) if one.title == title), None)
         if not engine:
             raise Problem(f"{model.title} has no such engine.", 404)
         if not self.build_of(engine):
             self.desk.add(model.name, engine.title, [], engine.key)        # first, as it may refuse
         self.settings["models"].setdefault(model.id, {})["engine"] = title
-        for other in self.engines_for(model.kind):
+        for other in self.engines_for(model):
             if other is not engine and other.instead and (coming := self._coming(other.key)) and not coming.items:
                 await self.desk.cancel(coming)
         self.save()
@@ -1089,7 +1089,7 @@ class Manager:
 
     def _runs_on(self, model, key):
         try:
-            return any(one.key == key for one in self.engines_for(model.kind))
+            return any(one.key == key for one in self.engines_for(model))
         except Problem:
             return False
 
@@ -1389,7 +1389,7 @@ class Manager:
 
     def _model(self, model):
         try:
-            engine, wanted, choice = self.engine_of(model), self.engine_chosen(model), self.engines_for(model.kind)
+            engine, wanted, choice = self.engine_of(model), self.engine_chosen(model), self.engines_for(model)
         except Problem:                # why not is said below
             engine = wanted = addons.Engine("", "", None)
             choice = []

@@ -295,7 +295,7 @@ class Fits(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             kite, _ = addons.load(Paths(folder))
         found = {one.name: [fit["level"] for fit in getting.advised(one, kite, pc(14, 50))[0]] for one in kite.suggestions}
-        self.assertEqual(found, {"dory-2.0": ["fits", "fits"], "glimmer-1.5": ["slow", "fits"], "nemochonk": ["fits", "fits"], "qwen4": ["fits", "fits"]})
+        self.assertEqual(found, {"dory-2.0": ["fits", "fits"], "glimmer-1.5": ["slow", "fits"], "nemochonk": ["fits", "fits"], "qwen4": ["fits", "fits"], "agnes-3.1": ["fits", "fits"]})
 
 
 class Looking(unittest.TestCase):
@@ -379,8 +379,8 @@ class Looking(unittest.TestCase):
         self.assertEqual(size["title"], "UD-Q4_K_XL")
 
     def test_something_like_a_suggestion_is_not_it(self):
-        self.repo("someone/Muse-Glimmer-1.5-30B-Heretic", ("Muse-Glimmer-1.5-30B-Heretic-Q4_K_M.gguf", 5 << 30))
-        self.assertEqual(self.look("someone/Muse-Glimmer-1.5-30B-Heretic")["repo"], "someone/Muse-Glimmer-1.5-30B-Heretic")
+        self.repo("someone/Muse-Glimmer-1.5-30B-Example", ("Muse-Glimmer-1.5-30B-Example-Q4_K_M.gguf", 5 << 30))
+        self.assertEqual(self.look("someone/Muse-Glimmer-1.5-30B-Example")["repo"], "someone/Muse-Glimmer-1.5-30B-Example")
         one = next(one for one in self.kite.suggestions if one.name == "dory-2.0")
         self.repo(one.repo, (one.sizes[0][1], one.sizes[0][2]), ("Dory2.0-4B-Q4_K_M.gguf", 3 << 30))
         found = self.look(f"https://huggingface.co/{one.repo}/blob/main/Dory2.0-4B-Q4_K_M.gguf")
