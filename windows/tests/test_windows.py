@@ -41,6 +41,7 @@ class Pieces(unittest.TestCase):
         kite, report = addons.load(Paths())
         self.assertEqual([row["error"] for row in report], [""] * len(report))
         self.assertEqual({one.source.program for one in kite.engines}, {"llama-server.exe"})
+        self.assertEqual({one.key for one in kite.engines}, {"dory", "llama"})        # Strata's files are for Linux
         self.assertGreater(addons.free_memory(), 1 << 28)
 
     def test_when_a_file_changed(self):

@@ -3,6 +3,12 @@
 Each release has its part here, and what starts with a dash is also shown in
 Kite's Settings. The number is the one in `kite/__init__.py`.
 
+## 1.2
+
+- NemoChonk can run on another engine, Strata, which reads and writes faster.
+- Compare engines measures a model's speed on each of its engines.
+- Measuring the speed also says how fast a model reads.
+
 ## 1.1
 
 - An Update button in Settings gets a newer Kite and installs it.

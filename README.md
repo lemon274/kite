@@ -22,7 +22,7 @@ kite add dory-2.0          get a model; a Hugging Face link works too
 kite remove NAME           delete one
 kite list                  the models here, and what apps call them
 kite load dory-2.0@4       put one on the card, here with four loops
-kite speed dory-2.0        measure it
+kite speed dory-2.0        measure it; --engines does so on each engine it has
 kite set dory-2.0 loops 3  change a setting
 kite unload                take it off the card
 kite network on            let other devices use Kite, or off
@@ -84,7 +84,7 @@ What `setup(kite)` can call:
 | | |
 |---|---|
 | `kite.setting(key, title, choices, ...)` | A choice for each model. `args(value, model)` gives options for the engine, or nothing, and changing it reloads the model. `request(value, request)` changes each request, without a reload. `models` says which models have it, `more=True` puts it under More, `names=True` lists `model@choice` for apps, `table` adds rows that compare the choices. |
-| `kite.engine(key, title, source, kinds)` | A program that runs models: `Release(...)` for ready-made files on GitHub, `Git(...)` for one to build. |
+| `kite.engine(key, title, source, kinds)` | A program that runs models: `Release(...)` for ready-made files on GitHub, `Git(...)` for one to build. With `instead=True` it stands beside the usual engine, for whoever chooses it. `command(model, socket, flags)` is for a program that isn't llama.cpp, as in `addons/strata.py`. |
 | `kite.flags(kinds, make)` | Options a kind of model always starts with. |
 | `kite.memory(kinds, count)` | How much of the card a chat takes, when Kite's own sum isn't right for it. |
 | `kite.on_request(look)` | Sees each request, and may change `request.body`, also the model's name in it. |
@@ -122,12 +122,27 @@ suggests such a model with `spread=True`.
 It holds on to that normal memory only when 10 GB stays free for other programs.
 More, Normal memory changes that.
 
+NemoChonk has a second engine, [Strata](https://github.com/Niko1221/Strata). Under
+Settings, Engine, you choose which one runs it. Strata is a download of 720 MB, and
+until it is here llama.cpp goes on. **Compare engines** measures both on your PC.
+With 16 GB of card (an RTX 4080 SUPER) and 60 GB of normal memory:
+
+| NemoChonk Nano IQ2_S | llama.cpp | Strata |
+|---|---|---|
+| writes, tokens/s | 60–90 | 100–125 |
+| reads, tokens/s | 1,200–1,700 | 3,600–4,400 |
+| looks at pictures | yes | no |
+| normal memory | does with less | needs about 34 GB free |
+
+Strata is only here on Linux for now. For models that fit on the card as a whole
+llama.cpp was as fast or faster, so Kite offers it for this one only.
+
 ## Nothing is saved
 
 Four programs, and only two of them ever see a chat:
 
 ```
-apps ──► door ──► engine (llama.cpp, one for each loaded model)
+apps ──► door ──► engine (such as llama.cpp, one for each loaded model)
           │
           └ names and numbers only ─► service ◄── window, kite in the terminal
 ```

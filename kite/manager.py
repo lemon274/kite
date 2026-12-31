@@ -9,6 +9,7 @@ import re
 import secrets
 import shutil
 import socket
+import statistics
 import subprocess
 import threading
 import time
@@ -246,6 +247,8 @@ class Manager:
             except Exception:              # nothing here runs it, or an add-on's mistake; the window says which
                 settings = []
             options = {one.key: one.labels(model) for one in settings if one.args or one.request}
+            if settings and len(here := [one.title for one in self.engines_for(model.kind) if self.build_of(one)]) > 1:
+                options["engine"] = here
             names = [f"{model.name}@{plain(label)}" for one in settings if one.names for label in one.labels(model)]
             rows.append({"id": model.id, "name": model.name, "also": model.also, "options": options, "names": names})
         self.to_door(state={"models": rows, "port": self.port, "origins": self.settings["origins"], "network": self.wide, "key": self.settings["key"], "called": network.names()})
@@ -337,12 +340,33 @@ class Manager:
         return engine
 
     def engine_for(self, kind):
-        """One made for this kind of model comes before the one for all, and a later one before Kite's own."""
-        special = [one for one in self.kite.engines if one.kinds and kind in one.kinds]
+        """The usual one: one made for this kind of model comes before the one for all, and a later one before Kite's own."""
+        special = [one for one in self.kite.engines if one.kinds and kind in one.kinds and not one.instead]
         usual = [one for one in self.kite.engines if one.kinds is None]
         if not (special or usual):
             raise Problem("There is no engine for this model: its add-on is missing or has a mistake.")
         return (special or usual)[-1]
+
+    def engines_for(self, kind):
+        """The usual one, and those the user can choose instead."""
+        return [self.engine_for(kind)] + [one for one in self.kite.engines if one.instead and (one.kinds is None or kind in one.kinds)]
+
+    def _coming(self, key):
+        """The download that brings this engine, if there is one."""
+        return next((one for one in self.desk.all.values() if one.engine and one.engine == key and one.step != "here" and not (one.items and (one.paused or one.error))), None)
+
+    def engine_chosen(self, model):
+        """The one the user chose for this model. One that isn't here and isn't on its way either doesn't count."""
+        usual, *others = self.engines_for(model.kind)
+        return next((one for one in others if one.title == self.saved(model).get("engine") and (self.build_of(one) or self._coming(one.key))), usual)
+
+    def engine_of(self, model, chosen=None):
+        """The one it runs on now: what the app asks for, or the user's choice, as far as it is here."""
+        ours = self.engines_for(model.kind)
+        for one in [*(one for one in ours if one.title == (chosen or {}).get("engine")), self.engine_chosen(model)]:
+            if self.build_of(one):
+                return one
+        return ours[0]
 
     def engine_version(self, key):
         """The one the user chose last, by getting it or by going back to it, or
@@ -366,8 +390,8 @@ class Manager:
     def build_of(self, engine):
         return engines.installed(self.paths, engine, "" if isinstance(engine.source, Git) else self.engine_version(engine.key))
 
-    def settings_of(self, model):
-        engine = self.engine_for(model.kind)
+    def settings_of(self, model, engine=None):
+        engine = engine or self.engine_of(model)
         build = self.build_of(engine)
         return addons.settings_for(self.kite, model, engine, build.known if build and build.known else None)
 
@@ -377,11 +401,14 @@ class Manager:
 
     def plan(self, model, chosen=None):
         """How this model would be started now: the choices, the options and the memory."""
-        settings = self.settings_of(model)
+        engine = self.engine_of(model, chosen)
+        settings = self.settings_of(model, engine)
         labels = addons.chosen_for(model, settings, self.saved(model), chosen)
-        return settings, labels, *self._reckon(model, settings, labels)
+        if len(self.engines_for(model.kind)) > 1:
+            labels["engine"] = engine.title
+        return settings, labels, *self._reckon(model, engine, settings, labels)
 
-    def _reckon(self, model, settings, labels):
+    def _reckon(self, model, engine, settings, labels):
         flags = addons.arguments(self.kite, model, settings, labels)
         tokens = flags.get("--ctx-size", 32768)
         chat = addons.chat_size(self.kite, model, labels, tokens)
@@ -392,16 +419,16 @@ class Manager:
             weights += model.pictures.stat().st_size
         total = int(weights + chat + memory.WORK)
         # With its experts in normal memory, and the busy ones on the card, any room beyond this will do.
-        spread = model.experts and flags.get("--moe-cache-fit")
+        spread = model.experts and (engine.spread or flags.get("--moe-cache-fit"))
         least = min(total, total - model.experts + memory.CACHE) if spread else total
         return flags, {"weights": weights, "chat": chat, "total": total, "least": least}
 
-    def _needs(self, model, settings, labels, one):
+    def _needs(self, model, engine, settings, labels, one):
         """What each choice of this setting would take of the card, if that differs."""
         key = (model.id, one.key, *labels.items())
         if key not in self.needs:
             try:
-                found = {label: self._reckon(model, settings, {**labels, one.key: label})[1]["least"] for label in one.labels(model)}
+                found = {label: self._reckon(model, engine, settings, {**labels, one.key: label})[1]["least"] for label in one.labels(model)}
             except Exception:          # an add-on's mistake with a choice that isn't taken
                 found = {}
             self.needs[key] = found if len(set(found.values())) > 1 else {}
@@ -440,7 +467,7 @@ class Manager:
             one.quiet = None
         if called and not id_:
             self.asked_for = {"called": called, "answered": model.title}
-        settings = self.settings_of(model)
+        settings = self.settings_of(model, one.engine)
         labels = addons.chosen_for(model, settings, self.saved(model), chosen)
         self.changed()
         return {"engine": one.number, "socket": f"/run/kite/{one.folder.name}/e.sock", "settings": {one.id: labels[one.key] for one in settings if one.request}}
@@ -486,7 +513,7 @@ class Manager:
             return await self._load(model, chosen, by_user, anyway, still)
 
     async def _load(self, model, chosen, by_user, anyway, still):
-        engine = self.engine_for(model.kind)
+        engine = self.engine_of(model, chosen)
         build = self.build_of(engine)
         if self.sandbox_trouble:
             raise Problem(f"Kite can't lock programs in on this PC, so it runs none: {self.sandbox_trouble}")
@@ -508,12 +535,17 @@ class Manager:
             await self._make_room(model, chosen, need, anyway, by_user, still)
             still()
             settings, labels, flags, need = self.plan(model, chosen)
+            engine = self.engine_of(model, chosen)
+            build = self.build_of(engine)
             if labels == before:
                 break
+        # It can't do with less, and the whole PC would stand still. Strata took 3.5 GB besides the experts, and the desktop needs some.
+        if engine.spread and (spare := addons.free_memory()) and spare < (wants := model.experts + (6 << 30)):
+            raise Problem(f"{engine.title} needs {gb(wants)} of normal memory for {model.title}, and only {gb(spare)} is free. Close something large, or choose {self.engine_for(model.kind).title}, which can do with less.")
         # Nothing waits between here and the list of what is running, so going to sleep can't miss it.
         self.count += 1
         one = engines.Running(self.count, model, engine, build, flags, labels, need)
-        one.wish, one.loads, one.asked_by_user = False, {setting.key for setting in settings if setting.args}, by_user
+        one.wish, one.loads, one.asked_by_user = False, {"engine", *(setting.key for setting in settings if setting.args)}, by_user
         self.running[one.number] = one
         self.notes.pop(model.id, None)
         self.changed()
@@ -723,31 +755,59 @@ class Manager:
             self.troubles[one.model.id] = {"title": f"{one.model.title} stopped by itself", "text": reason, "actions": [{"do": "load", "model": one.model.id, "label": "Load it again"}]}
         self.changed()
 
-    async def measure(self, model):
-        """Has it write a made-up text. Gives tokens per second."""
-        one = await self.ready(model, {}, by_user=True)
+    async def compare(self, model):
+        """The speed of each engine this model has here, one after the other. Then all is as it was."""
+        engines_, was = [one for one in self.engines_for(model.kind) if self.build_of(one)], any(one.model.id == model.id for one in self.running.values())
+        began, found = time.monotonic(), {}
+        try:
+            for engine in engines_:
+                if self.stopped.get(model.id, 0) > began:
+                    raise Problem("The test was stopped.")
+                found[engine.title] = await self.measure(model, {**self.saved(model), "engine": engine.title}, times=5)
+        finally:
+            if self.stopped.get(model.id, 0) < began:      # else the user wants it off the card
+                if was:
+                    self.spawn(self._again(model))
+                else:
+                    for one in [one for one in self.running.values() if one.model.id == model.id and not one.busy]:
+                        await self.leave(one)
+        return found
+
+    async def _again(self, model):
+        """On the card with the user's own choices, if it is there with others."""
+        try:
+            await self.ready(model, self.saved(model), by_user=True, own=True)
+        except Problem:
+            pass                       # the window says so by itself
+
+    async def measure(self, model, chosen=None, times=1):
+        """Has it read and write a made-up text. Gives tokens per second. Of more times it is the
+        middle one: a model whose experts come and go writes one text twice as fast as another."""
+        one = await self.ready(model, chosen, by_user=True)
         if not self.door_writer:
             raise Problem("Kite isn't ready yet. Try again in a moment.")
         if one.measuring:
             raise Problem("It is being measured already.")
         one.busy, one.measuring = one.busy + 1, True
         self.changed()
-        waiting = self.measured[one.number] = self.loop.create_future()
+        numbers = []
         try:
-            self.to_door(measure=one.number, socket=f"/run/kite/{one.folder.name}/e.sock", name=model.name)
-            numbers = await asyncio.wait_for(waiting, 200)
+            for _ in range(times):
+                waiting = self.measured[one.number] = self.loop.create_future()
+                self.to_door(measure=one.number, socket=f"/run/kite/{one.folder.name}/e.sock", name=model.name)
+                numbers.append(await asyncio.wait_for(waiting, 200))
         except asyncio.TimeoutError:
-            numbers = {}
+            pass
         finally:
             self.measured.pop(one.number, None)
             one.busy, one.measuring = max(0, one.busy - 1), False
             self._rest(one)
-        speed = numbers.get("predicted_per_second")
+        speed, reads = (statistics.median([one.get(key) or 0 for one in numbers] or [0]) for key in ("predicted_per_second", "reads"))
         if not speed:
             raise Problem(f"{model.title} didn't answer, so there is no speed.")
         self.live.pop(one.number, None)      # it isn't a reply, so the last one's numbers stay
         rows = self.facts["speeds"].setdefault(model.id, [])
-        rows[:] = [row for row in rows if row["with"] != one.chosen][-30:] + [{"with": one.chosen, "speed": round(speed, 1)}]
+        rows[:] = [row for row in rows if row["with"] != one.chosen][-30:] + [{"with": one.chosen, "speed": round(speed, 1), "reads": round(reads)}]
         self._save_facts()
         self.changed()
         return speed
@@ -759,6 +819,8 @@ class Manager:
 
     async def set(self, model, key, label):
         """A setting. Those the engine starts with reload the model, after the reply under way."""
+        if key == "engine":
+            return await self._set_engine(model, label)
         one = next((one for one in self.settings_of(model) if one.key == key), None)
         if not one or label not in one.labels(model):
             raise Problem(f"{model.title} has no such setting.", 404)
@@ -772,6 +834,30 @@ class Manager:
         if one.args and any(run.model.id == model.id and run.chosen.get(key) != label for run in self.running.values()):
             # The saved choices themselves, not a copy: what is changed during the wait counts too.
             await self.ready(model, self.saved(model), by_user=True)
+
+    async def _set_engine(self, model, title):
+        """One that isn't here yet is fetched first, and until then the model runs on the one it had."""
+        engine = next((one for one in self.engines_for(model.kind) if one.title == title), None)
+        if not engine:
+            raise Problem(f"{model.title} has no such engine.", 404)
+        if not self.build_of(engine):
+            self.desk.add(model.name, engine.title, [], engine.key)        # first, as it may refuse
+        self.settings["models"].setdefault(model.id, {})["engine"] = title
+        for other in self.engines_for(model.kind):
+            if other is not engine and other.instead and (coming := self._coming(other.key)) and not coming.items:
+                await self.desk.cancel(coming)
+        self.save()
+        self.needs.clear()
+        self.tell_door()
+        self.changed()
+        if self.build_of(engine):
+            await self.engine_here(model)
+
+    async def engine_here(self, model=None):
+        """An engine was chosen, or has just come: what runs on another one than it should changes over."""
+        for one in list(self.running.values()):
+            if (model is None or one.model.id == model.id) and one.state in ("ready", "starting") and one.engine.key != self.engine_of(one.model).key:
+                await self.ready(one.model, self.saved(one.model), by_user=True, own=True)
 
     async def look(self, text):
         await self.card.look()
@@ -814,9 +900,9 @@ class Manager:
         return self.desk.add(name, found["title"], size["items"], None if self.build_of(engine) else engine.key)
 
     async def get_engine(self, model):
-        engine = self.engine_for(model.kind)
-        if not self.build_of(engine):
-            return self.desk.add(model.name, model.title, [], engine.key)
+        for engine in (self.engine_of(model), self.engine_chosen(model)):
+            if not self.build_of(engine):
+                return self.desk.add(model.name, engine.title if engine.instead else model.title, [], engine.key)
 
     async def remove(self, model):
         """Out of sight at once; the file goes ten seconds later, so it can be undone."""
@@ -887,7 +973,7 @@ class Manager:
 
     def _runs_on(self, model, key):
         try:
-            return self.engine_for(model.kind).key == key
+            return any(one.key == key for one in self.engines_for(model.kind))
         except Problem:
             return False
 
@@ -1186,9 +1272,10 @@ class Manager:
 
     def _model(self, model):
         try:
-            engine = self.engine_for(model.kind)
+            engine, wanted, choice = self.engine_of(model), self.engine_chosen(model), self.engines_for(model.kind)
         except Problem:                # why not is said below
-            engine = addons.Engine("", "", None)
+            engine = wanted = addons.Engine("", "", None)
+            choice = []
         build = self.build_of(engine) if engine.source else None
         run = next((one for one in self.running.values() if one.model.id == model.id and one.state != "gone"), None)
         try:
@@ -1206,6 +1293,8 @@ class Manager:
             spill = run.need["total"] - run.on_card
         free = self.card.free + self._ours()      # Kite's other models would make way
         speeds = self.facts["speeds"].get(model.id, [])
+        if len(choice) > 1:            # those from before there was a choice were the usual one's
+            speeds = [{**row, "with": {"engine": choice[0].title, **row["with"]}} for row in speeds]
         rows = []
         for one in settings:
             table = [list(row) for row in one.table]
@@ -1213,9 +1302,11 @@ class Manager:
                 found = {row["with"].get(one.key): row["speed"] for row in speeds}
                 if any(label in found for label in one.choices):
                     table.append(["Measured here"] + [f"{found[label]:.0f} tokens/s" if label in found else "–" for label in one.choices])
-            needs = self._needs(model, settings, labels, one) if one.args and self.card.total else {}
+            needs = self._needs(model, engine, settings, labels, one) if one.args and self.card.total else {}
             rows.append({"key": one.key, "title": one.title, "help": one.help, "value": labels[one.key], "more": one.more, "table": table, "reloads": bool(one.args), "names": one.names,
                          "choices": [{"label": label, "note": one.notes.get(label, ""), "need": needs.get(label, 0), "over": max(0, needs.get(label, 0) - free)} for label in one.labels(model)]})
+        if len(choice) > 1 and settings:
+            rows.append(self._engine_row(choice, wanted, labels, speeds))
         measured = next((row["speed"] for row in reversed(speeds) if row["with"] == labels), None)
         return {
             "id": model.id, "name": model.name, "also": model.also, "title": model.title, "maker": model.maker, "scale": model.scale, "size": model.size, "bytes": model.bytes, "text": gb(model.bytes), "file": str(model.path),
@@ -1226,8 +1317,25 @@ class Manager:
             "settings": rows, "running": run.chosen if run else None,
             "need": need, "spread": spread, "short": max(0, need["least"] - free) if self.card.total else 0, "spill": spill, "on_card": run.on_card if run else 0,
             "engine": {"title": engine.title, "version": build.version if build else "", "ready": bool(build), "made": isinstance(engine.source, Git),
-                       "getting": next((one.show() for one in self.desk.all.values() if one.engine and one.engine == engine.key and one.step != "here" and not (one.items and (one.paused or one.error))), None)}, "error": error, "pictures": bool(model.pictures),
+                       "chosen": wanted.title, "here": len([one for one in choice if self.build_of(one)]),
+                       "getting": coming.show() if (coming := wanted.key and (self._coming(engine.key) or self._coming(wanted.key))) else None}, "error": error, "pictures": bool(model.pictures) and engine.llama,
         }
+
+
+    def _engine_row(self, choice, wanted, labels, speeds):
+        """The choice of an engine, drawn like any other setting, with how fast each was here with the
+        settings of now, or else with the last ones it was measured with."""
+        def last(title):
+            theirs = [row for row in speeds if row["with"]["engine"] == title]
+            same = [row for row in theirs if all(row["with"].get(key, label) == label for key, label in labels.items() if key != "engine")]
+            return (same or theirs or [{}])[-1]
+
+        found = [last(one.title) for one in choice]
+        table = [[title] + [f"{row[key]:,.0f} tokens/s" if row.get(key) else "–" for row in found] for title, key in (("Writes here", "speed"), ("Reads here", "reads")) if any(row.get(key) for row in found)]
+        def note(one):
+            return one.note + (f". A download of {one.size}, once" if one.size and not self.build_of(one) else "")
+        return {"key": "engine", "title": "Engine", "help": "" if wanted.note else "The program that runs the model.", "value": wanted.title, "more": False, "table": table, "reloads": True, "names": False,
+                "choices": [{"label": one.title, "note": note(one), "need": 0, "over": 0} for one in choice]}
 
 
 def number(tag):

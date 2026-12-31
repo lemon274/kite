@@ -335,6 +335,37 @@ private slots:
         QVERIFY(says("GB of the card, at least") && !says("GB of the card"));
     }
 
+    // Another engine for a model: on its way, here, and what can be done with two of them.
+    void anotherEngineIsFollowed() {
+        open("ready", 1080, 1800);
+        const auto with = [&](const QVariantMap &engine) {
+            QVariantMap next = state("ready");
+            QVariantList models = next["models"].toList();
+            for (QVariant &one : models) {
+                QVariantMap model = one.toMap(), its = model["engine"].toMap();
+                its["title"] = "llama.cpp";
+                its["ready"] = true;
+                its.insert(engine);
+                model["engine"] = its;
+                one = model;
+            }
+            next["models"] = models;
+            kite->show(next);
+        };
+        QVERIFY(!find("Compare engines"));
+        const QVariantMap step{{"step", "engine"}, {"done", 200}, {"total", 700}};
+        QVariantMap coming{{"id", "e1"}, {"title", "Strata"}, {"error", ""}, {"total", 0}, {"left", 120}, {"engine", step}};
+        with({{"chosen", "Strata"}, {"here", 1}, {"getting", coming}});
+        QVERIFY(says("Getting Strata, about 2 min left. Until then it runs on llama.cpp."));
+        QVERIFY(find("Cancel") && !find("Try again") && !find("Compare engines"));
+        coming["error"] = "GitHub can't be reached.";
+        with({{"chosen", "Strata"}, {"here", 1}, {"getting", coming}});
+        QVERIFY(says("Strata didn't come: GitHub can't be reached.") && find("Try again"));
+        with({{"title", "Strata"}, {"chosen", "Strata"}, {"here", 2}, {"getting", QVariant()}});
+        click("Compare engines");
+        QCOMPARE(kite->asked.last()["do"].toString(), QString("compare"));
+    }
+
     void theMemoryStaysInItsColumn() {
         open("ready", 1080, 900);
         const double gb = 1073741824;

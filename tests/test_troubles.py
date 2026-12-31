@@ -424,15 +424,16 @@ class Stuck(World):
             run = await asyncio.create_subprocess_exec("/usr/bin/python3", "-B", "-c", script, stdout=asyncio.subprocess.PIPE)
             return (await run.communicate())[0].decode().strip(), run.returncode
 
+        rest = [one.key for one in self.kite.kite.engines if one.key != "dory"]
         (own / "dory.py").write_text("import os; os._exit(7)\n")
         (own / "zed.py").write_text("def setup(kite): pass\n")
         self.assertEqual((await start())[1], 7)
         for _ in range(3):
-            self.assertEqual(await start(), ("['dory'] ['dory', 'llama']", 0))
+            self.assertEqual(await start(), (f"['dory'] {['dory', *rest]}", 0))
         (own / "yes.py").write_text("import os; os._exit(8)\n")
         self.assertEqual((await start())[1], 8)
         for _ in range(2):
-            self.assertEqual(await start(), ("['dory', 'yes'] ['dory', 'llama']", 0))
+            self.assertEqual(await start(), (f"['dory', 'yes'] {['dory', *rest]}", 0))
         # The door leaves them out as well.
         await self.kite.reload_addons()
         await self.until(lambda: self.kite.door_state == "")
@@ -443,7 +444,7 @@ class Stuck(World):
         for name in ("dory", "yes"):
             (own / f"{name}.py").write_text("def setup(kite): pass\n")
             os.utime(own / f"{name}.py", (later, later))
-        self.assertEqual(await start(), ("[] ['llama']", 0))
+        self.assertEqual(await start(), (f"[] {rest}", 0))
         self.assertFalse(guard.exists())
 
 

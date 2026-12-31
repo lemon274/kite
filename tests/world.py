@@ -210,4 +210,4 @@ class World(unittest.IsolatedAsyncioTestCase):
         return await self.ask(body={"model": model, "messages": [{"role": "user", "content": text}], **more})
 
 
-__all__ = ["World", "GB", "gguf", "FakeCard", "manager_module", "SOURCE"]
+__all__ = ["World", "ENGINE", "GB", "gguf", "FakeCard", "manager_module", "SOURCE"]

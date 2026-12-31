@@ -1,14 +1,19 @@
 """A model far larger than the card: its experts are in normal memory, and the
 busy ones on the card."""
 
+import asyncio
 import os
+import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
-from world import GB, World, gguf
+from world import ENGINE, GB, World, gguf
 
-from kite import addons, gguf as reader, manager as manager_module, models
+from kite import addons, engines, gguf as reader, hub, manager as manager_module, models
+from kite.common import Problem, write_json
 
 NAME = "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF"
 
@@ -107,6 +112,26 @@ class Spread(World):
 
 
 class Parts(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Windows has another list")
+    def test_what_an_engine_started_from_a_second_thread_is_its_own(self):
+        """Strata does, and it has the card. Linux lists it under that thread, for as long as there is one."""
+        started, done, there = [], threading.Event(), threading.Event()
+
+        def second():
+            started.append(subprocess.Popen(["sleep", "20"]))
+            there.set()
+            done.wait()
+        thread = threading.Thread(target=second)
+        thread.start()
+        there.wait()
+        try:
+            self.assertIn(started[0].pid, engines.Running.pids(SimpleNamespace(inside=os.getpid())))
+        finally:
+            done.set()
+            thread.join()
+            started[0].kill()
+            started[0].wait()
+
     def test_experts_in_every_part_are_counted(self):
         with tempfile.TemporaryDirectory() as folder:
             for i in (1, 2):
@@ -117,3 +142,169 @@ class Parts(unittest.TestCase):
     def test_shared_experts_are_not_among_them(self):
         found = [bool(reader.EXPERTS.search(name)) for name in ("blk.1.ffn_up_exps.weight", "blk.1.ffn_gate_chexps.weight", "blk.1.ffn_up_shexp.weight", "blk.1.exp_probs_b.bias")]
         self.assertEqual(found, [True, True, False, False])
+
+
+QUICK = """
+from kite.addons import Release
+def setup(kite):
+    kite.engine("quick", "Quick", Release("a/quick", "v1.2", ["quick.tar.gz"], program="llama-server", whole=True), kinds=["nemochonk"], llama=False, instead=True, spread=True, note="Quicker", size="5 MB",
+                command=lambda model, socket, flags: ["-m", model, "--host", socket, "--alias", "quick", "--ctx-size", flags["--ctx-size"]])
+"""
+
+
+STRATA = [] if os.name == "nt" else ["Strata"]        # its files are Linux'
+
+
+class Engines(World):
+    """One model, two programs that can run it."""
+    models = ("large", "small")
+    addons = {"quick": QUICK}
+
+    def model(self):
+        return self.kite.model("nemochonk")
+
+    async def asyncSetUp(self):
+        real, self.spare = addons.free_memory, 60 * GB
+        self.addCleanup(setattr, addons, "free_memory", real)
+        addons.free_memory = lambda: self.spare
+        await super().asyncSetUp()
+
+    def row(self):
+        return next((one for one in self.kite._model(self.model())["settings"] if one["key"] == "engine"), None)
+
+    def comes(self, key="quick", version="v1.2"):
+        """As if it had been downloaded."""
+        folder = self.paths.engines / f"{key}-{version}"
+        folder.mkdir()
+        (folder / "llama-server").write_text(ENGINE)
+        (folder / "llama-server").chmod(0o755)
+        write_json(folder / "kite.json", {"version": version, "program": "llama-server", "kinds": [], "flags": []})
+
+    async def test_the_usual_one_until_the_user_chooses(self):
+        self.comes()
+        self.assertIn("--moe-cache-fit", (await self.chat("nemochonk"))[1]["flags"])
+        self.assertEqual((self.row()["value"], [one["label"] for one in self.row()["choices"]]), ("llama.cpp", ["llama.cpp", *STRATA, "Quick"]))
+        self.assertFalse([one for one in self.kite._model(self.kite.model("tiny-thinker-1b"))["settings"] if one["key"] == "engine"])
+
+    async def test_changing_over_and_back(self):
+        self.comes()
+        await self.chat("nemochonk")
+        await self.kite.set(self.model(), "engine", "Quick")
+        status, answer = await self.chat("nemochonk", reasoning_effort="low")
+        self.assertEqual((status, answer["flags"][::2], answer["flags"][5:]), (200, ["-m", "--host", "--alias", "--ctx-size"], ["quick", "--ctx-size", "32768"]))
+        shown = self.kite._model(self.model())
+        self.assertEqual((shown["engine"]["title"], shown["running"]["engine"], shown["spread"], shown["short"]), ("Quick", "Quick", True, 0))
+        self.assertNotIn("experts", shown["running"])                 # that is llama.cpp's
+        self.assertEqual(len(self.kite.running), 1)
+        await self.kite.set(self.model(), "engine", "llama.cpp")
+        self.assertIn("--moe-cache-fit", (await self.chat("nemochonk"))[1]["flags"])
+
+    async def test_it_says_so_when_normal_memory_is_short(self):
+        self.comes()
+        self.spare = 12 * GB
+        with self.assertRaisesRegex(Problem, "Quick needs .* of normal memory for NemoChonk Nano, and only 12.0 GB is free.* or choose llama.cpp"):
+            await self.kite.ready(self.model(), {"engine": "Quick"}, by_user=True)
+        self.assertEqual((await self.chat("nemochonk"))[0], 200)       # which reads it from the disk then
+
+    async def test_an_app_can_ask_for_one(self):
+        self.comes()
+        await self.kite.scan()
+        await self.until(lambda: self.kite.door_state == "open")
+        self.assertIn("quick", (await self.chat("nemochonk@quick"))[1]["flags"])
+        self.assertIn("quick", (await self.chat("nemochonk"))[1]["flags"])       # whatever is loaded
+        self.assertEqual((await self.chat("nemochonk@strata"))[0], 404)           # it isn't here
+
+    async def test_one_that_is_not_here_is_fetched_first(self):
+        came = asyncio.Event()
+
+        async def install(paths, engine, stop, tell, chosen=""):
+            tell("engine", 1, 2)
+            await came.wait()
+            if stop.is_set():
+                raise hub.Stopped
+            self.comes()
+        real, engines.install = engines.install, install
+        try:
+            await self.chat("nemochonk")
+            await self.kite.set(self.model(), "engine", "Quick")
+            shown = self.kite._model(self.model())
+            self.assertEqual((shown["engine"]["title"], shown["engine"]["chosen"], self.row()["value"]), ("llama.cpp", "Quick", "Quick"))
+            self.assertTrue(shown["engine"]["getting"])
+            self.assertIn("--moe-cache-fit", (await self.chat("nemochonk"))[1]["flags"])      # it goes on meanwhile
+            came.set()
+            await self.until(lambda: any(one.engine.key == "quick" and one.state == "ready" for one in self.kite.running.values()))
+            self.assertIsNone(self.kite._model(self.model())["engine"]["getting"])
+        finally:
+            engines.install = real
+
+    async def test_choosing_the_old_one_again_stops_the_download(self):
+        async def install(paths, engine, stop, tell, chosen=""):
+            while not stop.is_set():
+                await asyncio.sleep(0.02)
+            raise hub.Stopped
+        real, engines.install = engines.install, install
+        try:
+            await self.kite.set(self.model(), "engine", "Quick")
+            self.assertEqual(len(self.kite.desk.all), 1)
+            await self.kite.set(self.model(), "engine", "llama.cpp")
+            self.assertEqual((len(self.kite.desk.all), self.row()["value"]), (0, "llama.cpp"))
+            await self.kite.set(self.model(), "engine", "Quick")
+            await self.kite.desk.cancel(next(iter(self.kite.desk.all.values())))
+            self.assertEqual(self.row()["value"], "llama.cpp")        # a wish that was given up doesn't count
+        finally:
+            engines.install = real
+
+    async def test_comparing(self):
+        self.comes()
+        none = ["–"] * len(STRATA)
+        self.assertEqual(await self.kite.compare(self.model()), {"llama.cpp": 50.5, "Quick": 50.5})
+        self.assertEqual(len(self.kite.running), 0)                   # as it was before
+        self.assertEqual(self.row()["table"], [["Writes here", "50 tokens/s", *none, "50 tokens/s"], ["Reads here", "200 tokens/s", *none, "200 tokens/s"]])
+        self.assertEqual((self.row()["value"], self.kite._model(self.model())["measured"]), ("llama.cpp", 50.5))
+        await self.chat("nemochonk")
+        await self.kite.compare(self.model())
+        await self.until(lambda: any(one.engine.key == "llama" and one.state == "ready" for one in self.kite.running.values()))
+        await self.kite.unload()
+
+    async def test_a_comparison_takes_the_middle_of_five(self):
+        """One text goes much faster than another, so once would say little."""
+        self.comes()
+        speeds, real = [40, 94, 84, 82, 92, 110, 100, 126, 117, 113], self.kite.to_door
+
+        def to_door(**message):
+            if "measure" not in message:
+                return real(**message)
+            self.kite.measured[message["measure"]].set_result({"predicted_per_second": speeds.pop(0), "reads": 1500})
+        self.kite.to_door = to_door
+        self.assertEqual(await self.kite.compare(self.model()), {"llama.cpp": 84, "Quick": 113})
+        self.assertEqual(speeds, [])
+
+    async def test_stopping_a_comparison(self):
+        self.comes()
+        test = asyncio.create_task(self.kite.compare(self.model()))
+        await self.until(lambda: self.kite.running)
+        await self.kite.unload(self.model())
+        with self.assertRaises(Problem):
+            await test
+        await asyncio.sleep(0.1)
+        self.assertEqual(len(self.kite.running), 0)
+
+    async def test_speeds_from_before_there_was_a_choice(self):
+        labels = self.kite.plan(self.model())[1]
+        self.kite.facts["speeds"][self.model().id] = [{"with": {key: label for key, label in labels.items() if key != "engine"}, "speed": 61.5}]
+        self.assertEqual(self.kite._model(self.model())["measured"], 61.5)
+        self.assertEqual(self.row()["table"], [["Writes here", "62 tokens/s", *["–"] * len(STRATA), "–"]])
+
+    @unittest.skipUnless(STRATA, "Strata only comes for Linux here")
+    async def test_a_file_of_an_add_on_is_shown_to_the_engine(self):
+        """Strata's own way in: a small program beside the add-on."""
+        engine = self.kite.engine_by_key("strata")
+        self.comes("strata", engine.source.tag)
+        await self.kite.set(self.model(), "engine", "Strata")
+        settings, labels, flags, need = self.kite.plan(self.model())
+        one = engines.Running(1, self.model(), engine, self.kite.build_of(engine), flags, labels, need)
+        line, read = one.command()
+        self.assertEqual(line, ["/engine/llama-server", "-I", "-B", "/more/2/start.py", "/model/NemoChonk-Nano-IQ2_S.gguf", "/run/kite/e.sock", "32768"])
+        self.assertIn((self.paths.addons / "strata/start.py", "/more/2/start.py"), read)
+        self.assertTrue((self.paths.addons / "strata/start.py").exists())
+        self.assertEqual(set(labels), {"context", "thinking", "engine"})

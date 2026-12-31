@@ -17,7 +17,7 @@ kite list                the models here, and what apps call them
 kite load NAME           put a model on the card (dory-2.0, dory-2.0@4);
                          --anyway when there isn't enough room for all of it
 kite unload              take it off again
-kite speed NAME          measure how fast it writes
+kite speed NAME          measure how fast it writes; --engines on each engine it has here
 kite add WHAT            get a model: dory-2.0, glimmer-1.5 or a Hugging Face link
 kite remove NAME         delete a model's file, or cancel getting it
 kite set NAME KEY VALUE  change a setting, as in: kite set dory-2.0 loops 4
@@ -208,7 +208,11 @@ def main(arguments):
         model, chosen = name_and_choices(line, rest[0])
         if chosen:
             line.ask(do="load", model=model, chosen=chosen)
-        print(f"{line.ask(do='measure', model=model)['speed']} tokens a second")
+        if "--engines" in rest:
+            for title, speed in line.ask(do="compare", model=model)["speeds"].items():
+                print(f"{title:12} {speed} tokens a second")
+        else:
+            print(f"{line.ask(do='measure', model=model)['speed']} tokens a second")
     elif what == "add":
         found = line.ask(do="look", text=" ".join(word for word in rest if not word.startswith("--")))
         if "list" in found:

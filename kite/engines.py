@@ -164,9 +164,11 @@ def _download(paths, source, version, work, stop, tell):
         archive = hub.fetch(one["browser_download_url"], paths.engines / one["name"], one["size"], one["digest"][7:], stop,
                             lambda what, done, before=before: tell("engine", before + done, total))
         with tarfile.open(archive) as tar:
-            tar.extractall(work / ".out", filter="data")
+            tar.extractall(work if source.whole else work / ".out", filter="data")
         archive.unlink()
         before += one["size"]
+    if source.whole:
+        return []
     for top in (work / ".out").iterdir():       # llama-b…/ and cudart-…/lib/
         for file in top.rglob("*"):
             if not file.is_dir() and not (work / file.name).is_symlink() and not (work / file.name).exists():
@@ -282,8 +284,12 @@ class Running:
         flags, read = {**ALWAYS, **self.flags}, [(self.build.folder, "/engine")] + [(file, f"/model/{file.name}") for file in self.model.files]
         line = [f"/engine/{self.build.program}"]
         if self.engine.command:
-            shown = f"/model/{self.model.files[0].name}"
-            return line + [str(word) for word in self.engine.command(shown, "/run/kite/e.sock", self.flags)], read
+            for i, word in enumerate(self.engine.command(f"/model/{self.model.files[0].name}", "/run/kite/e.sock", self.flags)):
+                if isinstance(word, Path):      # a file of the add-on's own
+                    read.append((word, f"/more/{i}/{word.name}"))
+                    word = f"/more/{i}/{word.name}"
+                line.append(str(word))
+            return line, read
         line += ["-m", f"/model/{self.model.files[0].name}", "--host", "/run/kite/e.sock", "--alias", self.model.name]
         for i, (name, value) in enumerate(flags.items()):
             if value is True:
@@ -419,10 +425,11 @@ class Running:
         while look:
             pid = look.pop()
             found.add(pid)
-            try:
-                look += [int(child) for child in Path(f"/proc/{pid}/task/{pid}/children").read_text().split()]
-            except OSError:
-                pass
+            for thread in Path(f"/proc/{pid}/task").glob("*/children"):      # Linux keeps them for each thread that started one
+                try:
+                    look += [int(child) for child in thread.read_text().split()]
+                except OSError:
+                    pass
         return found
 
     def line_to_show(self):

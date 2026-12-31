@@ -87,6 +87,8 @@ def for_windows(load):
         if guard and guard.exists():
             again(guard, paths.own_addons)
         kite, report = load(paths, guard, without)
+        # What only has files for Linux can't run here.
+        kite.engines[:] = [engine for engine in kite.engines if not (isinstance(engine.source, Release) and any("-linux-" in pattern for pattern in engine.source.files))]
         for engine in kite.engines:
             source = engine.source
             if isinstance(source, Release):
