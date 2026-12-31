@@ -8,6 +8,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import tarfile
 import threading
 import time
 import uuid
@@ -61,7 +62,10 @@ def cuda():
 
 
 def windows_file(pattern):
-    """llama-*-bin-ubuntu-cuda-13*-x64.tar.gz is llama-*-bin-win-cuda-13*-x64.zip here."""
+    """llama-*-bin-ubuntu-cuda-13*-x64.tar.gz is llama-*-bin-win-cuda-13*-x64.zip here, and Strata has names of its own."""
+    if "-linux-x86_64" in pattern:
+        pattern = pattern.replace("-linux-x86_64", "-windows-x86_64")
+        return re.sub(r"cuda13", f"cuda{cuda()}", pattern) if "-cuda" in pattern else pattern.replace(".tar.gz", ".zip")
     if "-bin-ubuntu-" not in pattern:
         return pattern
     pattern = pattern.replace("-bin-ubuntu-", "-bin-win-").replace(".tar.gz", ".zip").replace("cudart-llama-*-bin", "cudart-llama-bin")
@@ -87,12 +91,13 @@ def for_windows(load):
         if guard and guard.exists():
             again(guard, paths.own_addons)
         kite, report = load(paths, guard, without)
-        # What only has files for Linux can't run here.
-        kite.engines[:] = [engine for engine in kite.engines if not (isinstance(engine.source, Release) and any("-linux-" in pattern for pattern in engine.source.files))]
         for engine in kite.engines:
             source = engine.source
             if isinstance(source, Release):
                 source.files = [windows_file(pattern) for pattern in source.files]
+            source.program = source.program.replace("python/bin/python3", "python/python")      # a Python of its own
+            if engine.key == "strata" and engine.size:
+                engine.size = "660 MB" if cuda() == "13" else "950 MB"
             if not source.program.lower().endswith(".exe"):
                 source.program += ".exe"
         return kite, report
@@ -100,9 +105,12 @@ def for_windows(load):
 
 
 class Zips:
-    """In the place of tarfile: Windows' versions come as zip files, without a folder at the top."""
+    """In the place of tarfile: Windows' versions come as zip files, mostly without a folder at the top."""
 
-    class open:
+    def open(path):
+        return tarfile.open(path) if str(path).endswith(".gz") else Zips.Zip(path)
+
+    class Zip:
         def __init__(self, path):
             self.zip = zipfile.ZipFile(path)
 
@@ -113,7 +121,8 @@ class Zips:
             self.zip.close()
 
         def extractall(self, folder, filter=None):
-            self.zip.extractall(Path(folder) / "all")        # it leaves out .. and drive letters by itself
+            # It leaves out .. and drive letters by itself. In .out Kite looks for folders.
+            self.zip.extractall(Path(folder) / "all" if Path(folder).name == ".out" else folder)
 
 
 def add_runtime(folder):
@@ -293,7 +302,7 @@ engines._wait_for = lambda pid: None       # Windows has one process where Linux
 
 
 class Running(engines.Running):
-    port = 0
+    port, all = 0, None              # all: an engine may be more than one program, as Strata's server starts another
 
     def line(self):
         """Its command line on this PC. Only programs of this PC reach the port,
@@ -312,11 +321,13 @@ class Running(engines.Running):
         self.socket.write_text(f"{self.port} {key}")
         around = {name: value for name, value in os.environ.items() if not name.upper().startswith(("KITE", "XDG", "LLAMA_"))}
         out, write_out = os.pipe()
+        self.all = api.Job()
         try:
             self.process = await asyncio.create_subprocess_exec(*self.line(), stdin=subprocess.DEVNULL, stdout=write_out, stderr=write_out,
-                                                                env={**around, "LLAMA_API_KEY": key, "GGML_NO_BACKTRACE": "1", "CUDA_CACHE_DISABLE": "1"})
+                                                                env={**around, "TEMP": str(self.folder), "TMP": str(self.folder), "LLAMA_API_KEY": key, "GGML_NO_BACKTRACE": "1", "CUDA_CACHE_DISABLE": "1"})
         except OSError as error:
             os.close(out)
+            self.all.close()
             self.state = "gone"
             self.gone.set()
             shutil.rmtree(self.folder, ignore_errors=True)
@@ -324,6 +335,7 @@ class Running(engines.Running):
         finally:
             os.close(write_out)
         self.inside = self.process.pid
+        self.all.add(self.inside)
         threading.Thread(target=self._listen, args=(out,), daemon=True).start()
         self.ending = asyncio.create_task(self._end(on_end))
         if self.state != "starting":     # it was stopped while it was being started
@@ -376,5 +388,10 @@ class Running(engines.Running):
                 pass
         await self.gone.wait()
 
+    async def _end(self, on_end):
+        await self.process.wait()
+        await asyncio.to_thread(self.all.end)      # whatever it had started
+        await super()._end(on_end)
+
     def pids(self):
-        return {self.inside}
+        return self.all.pids() | {self.inside} if self.all else {self.inside}

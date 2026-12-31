@@ -1,18 +1,21 @@
-"""Starts Strata's own server inside Kite's sandbox, with the Python it brings.
+"""Starts Strata's own server, with the Python it brings.
 
-Strata listens at an address, and the sandbox has no network. So it listens
+Strata listens at an address, and Kite's sandbox has no network. So it listens
 inside there, where nothing else is, and this passes on what comes to the
-socket that Kite's door knows."""
+socket that Kite's door knows. On Windows there is no sandbox: Kite gives it an
+address of this PC then, and a key without which it answers nobody."""
 
 import asyncio
 import json
 import os
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
-ENGINE, PORT = Path("/engine"), 8095
-WORDS, CONFIG = Path("/tmp/words"), Path("/tmp/strata.json")      # in memory, and gone with the sandbox
+ENGINE, PORT = Path(sys.prefix).parent, 8095
+HERE = Path(tempfile.gettempdir())          # in memory, and gone with the sandbox. On Windows Kite clears it away
+WORDS, CONFIG = HERE / "words", HERE / "strata.json"
 
 
 def words(model):
@@ -57,14 +60,21 @@ async def listen(path):
 def main(model, socket, context):
     sys.path[:0] = [str(ENGINE), str(ENGINE / "tools")]
     os.environ["STRATA_ENGINE_NICE"] = "0"       # Kite's models have the PC's usual priority
+    windows, port, key = os.name == "nt", PORT, ["--no-api-key"]
+    if windows:
+        port, key = int(socket.rpartition(":")[2]), []
+        os.environ["STRATA_API_KEY"] = os.environ["LLAMA_API_KEY"]
+        # Nothing keeps it from writing there, so whatever it would keep goes where Kite clears it away.
+        os.environ.update(dict.fromkeys(("STRATA_HOME", "STRATA_DATA_DIR", "APPDATA", "LOCALAPPDATA", "USERPROFILE"), str(HERE)))
     words(model)
     CONFIG.write_text(json.dumps({
-        "arch": "nemochonk", "exe": str(ENGINE / "strata-nemochonk"), "lib_dirs": [str(ENGINE)], "cwd": "/tmp", "tokenizer": str(WORDS), "model_name": "nemochonk",
+        "arch": "nemochonk", "exe": str(ENGINE / ("strata-nemochonk.exe" if windows else "strata-nemochonk")), "lib_dirs": [str(ENGINE)], "cwd": str(HERE), "tokenizer": str(WORDS), "model_name": "nemochonk",
         "args": ["--model", model, "--ctx", context, "--vram-reserve-mib", "1024"],      # a little of the card stays free for the desktop
         "allowed_hosts": ["kite"]}))             # the name the door calls it by
-    threading.Thread(target=lambda: asyncio.run(listen(socket)), daemon=True).start()
+    if not windows:
+        threading.Thread(target=lambda: asyncio.run(listen(socket)), daemon=True).start()
     from serve import server
-    sys.exit(server.main(["--engine", "strata", "--config", str(CONFIG), "--port", str(PORT), "--offline", "--any-model", "--no-api-key"]))
+    sys.exit(server.main(["--engine", "strata", "--config", str(CONFIG), "--host", "127.0.0.1", "--port", str(port), "--offline", "--any-model", *key]))
 
 
 main(*sys.argv[1:])
