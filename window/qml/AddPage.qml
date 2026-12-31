@@ -78,7 +78,7 @@ ColumnLayout {
                     font.pixelSize: 13
                     lineHeight: 1.15
                     color: (tile.first.over > 0 || !page.fits(tile.first.bytes ?? 0)) && !tile.one.have && !tile.coming ? Look.warn : Look.faint
-                    text: tile.one.have ? "On this PC." : tile.coming ? "On its way." : tile.first.title + ", " + tile.first.text + ". " + (tile.first.note ? tile.first.note + ". " : "") + (!page.fits(tile.first.bytes ?? 0) ? "The disk has no room for it." : tile.first.over > 0 ? Say.size(tile.first.over) + " more than is free on the card now. That part runs from normal memory, so it writes slower." : tile.one.spread ? "" : "Fits on your card.")
+                    text: tile.one.have ? "On this PC." : tile.coming ? "On its way." : tile.first.title + (tile.first.quant ? " (" + tile.first.quant + "), " : ", ") + tile.first.text + ". " + (tile.first.note ? tile.first.note + ". " : "") + (!page.fits(tile.first.bytes ?? 0) ? "The disk has no room for it." : tile.first.over > 0 ? Say.size(tile.first.over) + " more than is free on the card now. That part runs from normal memory, so it writes slower." : tile.one.spread ? "" : "Fits on your card.")
                 }
                 Item { Layout.fillHeight: true }
                 Row {
@@ -119,10 +119,13 @@ ColumnLayout {
         id: result
         visible: !!page.found?.sizes
         title: visible ? page.found.title + ", by " + page.found.by : ""
+        readonly property var sizes: page.found?.sizes ?? []
+        readonly property bool oneRepo: sizes.every(one => one.from === sizes[0].from)
+        readonly property real pictures: Math.max(0, ...sizes.map(one => one.pictures ?? 0))
         spacing: 4
         Words { visible: !!page.found?.missing; Layout.fillWidth: true; Layout.bottomMargin: 6; wrapMode: Text.Wrap; color: Look.warn; text: "There is no " + (page.found?.missing ?? "") + " of it. These are there:" }
         Repeater {
-            model: page.found?.sizes ?? []
+            model: result.sizes
             Rectangle {
                 id: line
                 visible: modelData.main || page.all || index === page.size
@@ -154,10 +157,14 @@ ColumnLayout {
                     spacing: 3
                     RowLayout {
                         Layout.fillWidth: true
-                        Words { Layout.fillWidth: true; text: line.modelData.title; weight: 540; elide: Text.ElideRight }
+                        spacing: 10
+                        Words { text: line.modelData.title; weight: 540 }
+                        Code { visible: text !== "" && text !== line.modelData.title; text: line.modelData.quant ?? ""; font.pixelSize: 13; color: Look.soft }
+                        Words { Layout.fillWidth: true; text: line.modelData.bits_each > 0 ? line.modelData.bits_each + " bits a weight" : ""; font.pixelSize: 13; color: Look.faint; figures: true; elide: Text.ElideRight }
                         Words { text: line.modelData.text; color: Look.soft; figures: true }
                     }
                     Words { Layout.fillWidth: true; visible: text !== ""; text: line.modelData.note; font.pixelSize: 13; color: Look.faint; wrapMode: Text.Wrap }
+                    Code { Layout.fillWidth: true; visible: !!line.modelData.from; text: (result.oneRepo ? "" : line.modelData.from + "/") + line.modelData.file.split("/").pop(); font.pixelSize: 12; color: Look.faint; wrapMode: Text.WrapAnywhere }
                     Words { Layout.fillWidth: true; visible: !page.fits(line.modelData.all ?? 0); text: "The disk has no room for it."; font.pixelSize: 13; color: Look.warn; wrapMode: Text.Wrap }
                 }
                 Ring { inset: 0; visible: line.activeFocus }
@@ -166,11 +173,24 @@ ColumnLayout {
             }
         }
         Link {
-            visible: !page.all && (page.found?.sizes ?? []).some(one => !one.main)
+            visible: !page.all && result.sizes.some(one => !one.main)
             Layout.topMargin: 4
             Layout.leftMargin: 14
-            text: "Show all " + (page.found?.sizes ?? []).length + " sizes"
+            text: "Show all " + result.sizes.length + " sizes"
             onClicked: page.all = true
+        }
+        Code { visible: result.oneRepo && !!result.sizes[0]?.from; Layout.fillWidth: true; Layout.topMargin: 8; Layout.leftMargin: 14; text: "huggingface.co/" + result.sizes[0]?.from; font.pixelSize: 12; color: Look.faint; wrapMode: Text.WrapAnywhere }
+        Words {
+            visible: text !== ""
+            Layout.fillWidth: true
+            Layout.topMargin: 8
+            Layout.leftMargin: 14
+            wrapMode: Text.Wrap
+            font.pixelSize: 13
+            lineHeight: 1.15
+            color: Look.faint
+            text: [result.sizes.some(one => one.bits_each > 0) ? "Models are mostly made with 16 bits a weight. Fewer make the file smaller and quicker, and the answers weaker." : "",
+                result.pictures > 0 ? "The part for pictures, " + Say.size(result.pictures) + ", is counted in." : ""].filter(part => part).join(" ")
         }
         Words { visible: !!page.found?.engine; Layout.fillWidth: true; Layout.topMargin: 8; wrapMode: Text.Wrap; font.pixelSize: 13; color: Look.soft; text: page.found?.engine ?? "" }
         Row {

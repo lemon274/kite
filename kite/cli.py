@@ -26,7 +26,9 @@ kite network key         have them give a key, or a new one; no-key stops that
 kite status              what is going on (--json for everything)
 kite reload              read the add-ons again
 kite update              look for a newer llama.cpp and get it, and for a newer Kite
-kite serve               the service itself; systemd starts it"""
+kite serve               run Kite without its window, until Ctrl+C
+
+Apps can use Kite while its window is open, and closing it ends everything."""
 
 
 class Line:
@@ -39,7 +41,9 @@ class Line:
                 break
             except OSError:
                 self.socket.close()
-                if attempt == 0 and not os.environ.get("KITE_ROOT"):
+                if attempt % 20 == 0 and not os.environ.get("KITE_ROOT"):      # again, as the last one may still have been leaving
+                    if attempt == 0:         # many short commands are no reason for systemd to refuse
+                        subprocess.run(["systemctl", "--user", "reset-failed", "kite.service"], capture_output=True)
                     subprocess.run(["systemctl", "--user", "start", "kite.service"], capture_output=True)
                 time.sleep(0.1)
         else:
@@ -71,7 +75,8 @@ def name_and_choices(line, text):
 
 
 def show_getting(line, id_, file):
-    """Follows a download to its end. Ctrl+C leaves it running in the service."""
+    """Follows a download to its end. Ctrl+C leaves it to the window, if that is open."""
+    state = {"stays": False}
     try:
         while True:
             state = line.ask(do="state")
@@ -96,7 +101,7 @@ def show_getting(line, id_, file):
             print("\r\033[K" + ", ".join(parts or ["checking"]), end="", flush=True)
             time.sleep(1)
     except KeyboardInterrupt:
-        print("\nIt goes on without this terminal. To cancel it: kite remove " + shlex.quote(stem(file)))
+        print("\nIt goes on " + ("without this terminal" if state["stays"] else "when you open Kite") + ". To cancel it: kite remove " + shlex.quote(stem(file)))
 
 
 def stem(file):
@@ -121,7 +126,7 @@ def main(arguments):
         return print(f"Kite {VERSION}")
     if what == "serve":
         from .service import run
-        return run()
+        return run(while_open="--while-open" in rest)
     if what in ("open", "window"):
         return window(rest)
     if what not in ("list", "load", "unload", "speed", "add", "remove", "set", "network", "status", "reload", "update"):
@@ -141,7 +146,7 @@ def main(arguments):
         if not state["models"] and not state["getting"]:
             print("No models yet. Try: kite add dory-2.0")
         if what == "status":
-            print(f"\nAddress  {state['address']}")
+            print(f"\nAddress  {state['address']}{'' if state['stays'] else ', once Kite is open'}")
             if state["network"]["on"]:
                 print(f"Others   {state['network']['address'] or 'this PC is on no network'}{', with the key ' + state['network']['key'] if state['network']['key'] else ''}")
             print(f"Card     {gb(state['card']['free'])} of {gb(state['card']['total'])} free")
@@ -158,6 +163,8 @@ def main(arguments):
                 print(f"\nKite can't use {one['file']}: {one['why']}")
             for gap in state["privacy"]["gaps"]:
                 print(f"\nPrivacy: {gap}")
+    elif what == "load" and not line.ask(do="state")["stays"]:
+        raise SystemExit("Kite isn't open, and a model only stays on the card while it is. Open Kite first, or run it without a window: kite serve")
     elif what == "load":
         model, chosen = name_and_choices(line, rest[0])
         done = line.ask(do="load", model=model, chosen=chosen, free="--free-card" in rest, anyway="--anyway" in rest)
@@ -176,11 +183,12 @@ def main(arguments):
             print("Which one? Use its name with kite add:\n" + "\n".join(f"  {one['repo']}   {one['downloads']:,} downloads" for one in found["list"]))
             return
         wanted = next((word.partition("=")[2] for word in rest if word.startswith("--size=")), "")
-        index = next((i for i, size in enumerate(found["sizes"]) if wanted.lower() in (str(i + 1), size["title"].lower())), None) if wanted else found["best"]
+        index = next((i for i, size in enumerate(found["sizes"]) if wanted.lower() in (str(i + 1), size["title"].lower(), (size["quant"] or "").lower())), None) if wanted else found["best"]
         missing = wanted if index is None else "" if wanted else found["missing"]
         for i, size in enumerate(found["sizes"]):
             if size["main"] or i == index or missing or "--all" in rest:
-                print(f"{'▸' if i == index and not missing else ' '} {i + 1}. {size['title']}, {size['text']}. {size['note']}")
+                print(f"{'▸' if i == index and not missing else ' '} {i + 1}. {size['title']}{', ' + size['quant'] if size['quant'] and size['quant'] != size['title'] else ''}, {size['text']}. {size['note']}")
+                print(f"      {str(size['bits_each']) + ' bits a weight, ' if size['bits_each'] else ''}{size['from']}/{size['file'].rsplit('/', 1)[-1]}")
         if missing:
             raise SystemExit(f"There is no {missing} of this model. Choose one of these with --size=NUMBER.")
         if found["engine"]:
@@ -205,7 +213,7 @@ def main(arguments):
                 line.ask(do="cancel", getting=coming[0]["id"])
                 return print(f"{coming[0]['title']} isn't coming any more.")
         done = line.ask(do="remove", model=name_and_choices(line, name)[0])
-        print(f"{done['title']} is removed. In ten seconds {done['freed']} is free. To keep it after all, open Kite and press Undo.")
+        print(f"{done['title']} is removed. " + (f"In ten seconds {done['freed']} is free. To keep it after all, press Undo in Kite." if line.ask(do="state")["stays"] else f"{done['freed']} is free."))
     elif what == "set":
         line.ask(do="set", model=name_and_choices(line, rest[0])[0], key=rest[1], value=" ".join(rest[2:]))
         print("Done.")

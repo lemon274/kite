@@ -57,6 +57,7 @@ class Manager:
         self.reading, self.reads = None, asyncio.Lock()
         self.used, self.needs = {}, {}     # model -> the time of its last request; what each choice was reckoned to need
         self.pc, self.kite_newer = {"memory": None, "disk": None}, None
+        self.stays = True          # or it ends with the terminal that asks, as no window is open
 
     # -------------------------------------------------------------- starting
 
@@ -79,6 +80,11 @@ class Manager:
 
     async def stop(self):
         self.ending = True
+        for entry in [entry for entry in self.removed.values() if "gone" not in entry]:     # nobody can undo it any more
+            if entry["timer"]:
+                entry["timer"].cancel()
+            await self.unload(entry["model"])
+            await self._delete(entry["model"])
         for one in self.desk.all.values():
             one.stop.set()
         self.close_door()
@@ -1063,7 +1069,7 @@ class Manager:
     def state(self):
         models = [self._model(model) for model in self.models()]     # first, since this finds mistakes in add-ons
         return {
-            "version": VERSION, "address": f"http://127.0.0.1:{self.port}/v1", "port": self.port, "open": self.door_state == "open", "network": self._network(),
+            "version": VERSION, "address": f"http://127.0.0.1:{self.port}/v1", "port": self.port, "open": self.door_state == "open", "stays": self.stays, "network": self._network(),
             "card": {"name": self.card.name.replace("NVIDIA ", "").replace("GeForce ", ""), "total": self.card.total, "free": self.card.free, "ours": self._ours(),
                      "others": [{"name": name, "used": used} for name, used in self._others()]},
             **self.pc,
@@ -1149,7 +1155,7 @@ class Manager:
         need = [bytes_ + (700 << 20) for _, _, bytes_, _ in one.sizes]
         return {"name": one.name, "title": one.title, "by": one.by, "about": one.about, "repo": one.repo, "have": have, "spread": one.spread,
                 "best": getting.fitting([bytes_ for _, _, bytes_, _ in one.sizes], free) if free and not one.spread else 0,
-                "sizes": [{"title": title, "bytes": bytes_, "text": gb(bytes_), "note": note, "over": max(0, need[i] - free) if free and not one.spread else 0} for i, (title, _, bytes_, note) in enumerate(one.sizes)]}
+                "sizes": [{"title": title, "quant": hub.quant(place), "bytes": bytes_, "text": gb(bytes_), "note": note, "over": max(0, need[i] - free) if free and not one.spread else 0} for i, (title, place, bytes_, note) in enumerate(one.sizes)]}
 
     def _model(self, model):
         try:

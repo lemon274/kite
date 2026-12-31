@@ -30,6 +30,11 @@ kite network key           have them give a key; no-key stops that
 kite update                look for a newer llama.cpp and get it, and for a newer Kite
 ```
 
+Kite runs while its window is open. Closing the window ends everything: the model
+leaves the card, a download waits, and apps get no answer until you open it again.
+Nothing starts when you log in. To have Kite without its window, such as on a PC
+that serves other devices, type `kite serve`; Ctrl+C ends it.
+
 An app can choose a setting itself, with an `@` in the model's name:
 `dory-2.0@4`, `glimmer-1.5@low`. A second size of a model gets a name with its
 size in it, such as `dory-2.0:q8_0`; the first keeps the plain one.
@@ -179,7 +184,7 @@ mkdir -Force "$HOME\.pi\agent\extensions" | Out-Null; irm https://raw.githubuser
 ```
 
 pi's own `/login` isn't needed, and its llama.cpp entry is for another program.
-Start pi again and choose one with `/model`. Each comes with the context, thinking
+Open Kite, start pi again and choose one with `/model`. Each comes with the context, thinking
 and pictures it has in Kite, and what you add to Kite later is there the next time
 pi starts. pi needs room to work: give the model a context of 64K or more in Kite if
 the card allows it. For a Kite on another PC, set `KITE_URL` to its address, such as

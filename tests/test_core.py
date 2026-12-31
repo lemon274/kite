@@ -261,6 +261,21 @@ class Looking(unittest.TestCase):
         self.repo("netprojects/Nemotron-Labs-Dory2.0-4B-GGUF", ("other.gguf", 5))
         self.assertEqual([size["title"] for size in self.look("dory-2.0")["sizes"]], ["Best answers"])
 
+    def test_what_exactly_a_size_is(self):
+        one = next(one for one in self.kite.suggestions if one.name == "glimmer-1.5")
+        own, other = one.sizes[0], one.sizes[1]
+        self.repo(one.repo, (own[1], own[2]), (one.extra[0], 1 << 30))
+        self.repo("unsloth/Muse-Glimmer-1.5-30B-GGUF", (other[1].split("/")[2], other[2]))
+        for name in (one.repo, "unsloth/Muse-Glimmer-1.5-30B-GGUF"):
+            self.answers[f"/api/models/{name}?"]["gguf"] = {"total": 27854794240}
+        first, second = getting.summary(self.look("glimmer-1.5"))["sizes"]
+        self.assertEqual((first["quant"], first["bits_each"], first["from"], first["file"], first["pictures"]), ("INT4-Q4_K", 4.5, one.repo, own[1], 1 << 30))
+        self.assertEqual((second["quant"], second["bits_each"], second["from"]), ("UD-Q2_K_XL", 3.6, "unsloth/Muse-Glimmer-1.5-30B-GGUF"))
+        [size] = getting.summary(self.look("unsloth/Muse-Glimmer-1.5-30B-GGUF"))["sizes"]
+        self.assertEqual((size["title"], size["quant"], size["bits_each"], size["pictures"]), ("UD-Q2_K_XL", "UD-Q2_K_XL", 3.6, 0))
+        self.repo("a/One-7B-GGUF", ("deep/One-7B-Q8_0-00001-of-00002.gguf", 4 << 30), ("deep/One-7B-Q8_0-00002-of-00002.gguf", 3 << 30), ("One.gguf", 5))
+        self.assertEqual([(size["quant"], size["bits_each"]) for size in getting.summary(self.look("a/One-7B-GGUF"))["sizes"]], [("Q8_0", 0), ("", 0)])   # nothing is made up
+
     def test_something_like_a_suggestion_is_not_it(self):
         self.repo("someone/Muse-Glimmer-1.5-30B-Heretic", ("Muse-Glimmer-1.5-30B-Heretic-Q4_K_M.gguf", 5 << 30))
         self.assertEqual(self.look("someone/Muse-Glimmer-1.5-30B-Heretic")["repo"], "someone/Muse-Glimmer-1.5-30B-Heretic")

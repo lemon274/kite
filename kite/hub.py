@@ -70,6 +70,12 @@ def bits(label):
     return int(found[1]) if found else 4 if "INT4" in label or "FP4" in label else 32 if "32" in label else 16
 
 
+def quant(file):
+    """How a file's weights were made smaller, as its maker writes it: UD-Q2_K_XL."""
+    found = SIZE.search(PART.sub("", file.rsplit("/", 1)[-1].removesuffix(".gguf")))
+    return found[1] if found else ""
+
+
 def files(repo):
     """What a repository offers: its models by size, and the parts for pictures."""
     info = get_json(f"{HUB}/api/models/{urllib.parse.quote(repo)}?blobs=true")
@@ -93,7 +99,7 @@ def files(repo):
         sizes.append({"label": label, "stem": stem, "files": sorted(parts, key=lambda part: part["path"]), "bytes": sum(part["size"] for part in parts), "bits": bits(label)})
     sizes.sort(key=lambda size: -size["bytes"])
     facts = info.get("gguf") or {}
-    return {"repo": info.get("id", repo), "commit": info.get("sha", ""), "kind": facts.get("architecture", ""), "longest": facts.get("context_length", 0),
+    return {"repo": info.get("id", repo), "commit": info.get("sha", ""), "kind": facts.get("architecture", ""), "longest": facts.get("context_length", 0), "weights": int(facts.get("total") or 0),
             "sizes": sizes, "pictures": sorted(pictures, key=lambda file: file["size"]), "gated": bool(info.get("gated"))}
 
 

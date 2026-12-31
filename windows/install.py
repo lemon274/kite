@@ -104,6 +104,15 @@ def path_entry(add):
     ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, ctypes.c_wchar_p("Environment"), 2, 2000, None)     # so new terminals know it
 
 
+def no_start():
+    """Kite once started when the user signed in."""
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as key:
+        try:
+            winreg.DeleteValue(key, "Kite")
+        except FileNotFoundError:
+            pass
+
+
 def install():
     if sys.getwindowsversion().build < 22000:
         raise SystemExit("Kite needs Windows 11.")
@@ -144,20 +153,18 @@ def install():
     (TO / "bin").mkdir(exist_ok=True)
     (TO / "bin/kite.cmd").write_text('@"%~dp0..\\python\\python.exe" -B -X utf8 -m kite_windows %*\n')
     path_entry(True)
-    quiet = f'"{TO / "python/pythonw.exe"}" -B -X utf8 -m kite_windows'
     from kite_windows import api
     MENU.parent.mkdir(parents=True, exist_ok=True)
     icon = TO / "app/kite_windows/kite.ico"
     api.shortcut(MENU, TO / "python/pythonw.exe", "-B -X utf8 -m kite_windows open", icon, "Run language models on this PC")
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as key:       # when the user signs in
-        winreg.SetValueEx(key, "Kite", 0, winreg.REG_SZ, quiet + " background")
+    no_start()
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, GONE) as key:      # under Installed apps
         for name, value in (("DisplayName", "Kite"), ("DisplayIcon", str(icon)), ("InstallLocation", str(TO)), ("UninstallString", f'"{TO / "python/python.exe"}" -B -X utf8 "{TO / "app/install.py"}" --remove')):
             winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
         for name in ("NoModify", "NoRepair"):
             winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, 1)
 
-    said = kite("list", timeout=60)                                    # starts the service
+    said = kite("list", timeout=60)                                    # starts the service for a moment
     if said.returncode:
         raise SystemExit("Kite is installed, but its service doesn't start:\n" + (said.stderr or said.stdout).strip()[-600:] + "\nTo see why, open a new terminal and type: kite serve")
     print("Kite is installed. It is in the Start menu, and in a new terminal you can type: kite")
@@ -169,11 +176,7 @@ def remove():
     stop()
     path_entry(False)
     MENU.unlink(missing_ok=True)
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as key:
-        try:
-            winreg.DeleteValue(key, "Kite")
-        except FileNotFoundError:
-            pass
+    no_start()
     try:
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, GONE)
     except FileNotFoundError:

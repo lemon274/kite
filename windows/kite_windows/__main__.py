@@ -12,14 +12,14 @@ def main(arguments):
     put_in_place()
     from kite import cli
     cli.Line, cli.window = _line(cli.Line), window
-    cli.HELP = cli.HELP.replace("kite serve               the service itself; systemd starts it",
-                                "kite stop                end Kite's service; it starts again when it is needed\nkite serve               the service itself, here in the terminal")
+    cli.HELP = cli.HELP.replace("kite serve               run Kite without its window, until Ctrl+C",
+                                "kite stop                end what runs of Kite besides its window\nkite serve               run Kite without its window, until Ctrl+C")
     what = arguments[0] if arguments else "open"
     if sys.stdout and sys.stdout.isatty():
         os.system("")             # Windows' older terminals only understand \033 after this
     if what == "serve":
         from .service import run
-        return run()
+        return run(while_open="--while-open" in arguments)
     if what == "background":
         from .service import background
         return background()
@@ -71,7 +71,7 @@ def _line(Linux):
                     self.file = Pipe(path)
                     return
                 except OSError:
-                    if attempt == 0 and wake and not os.environ.get("KITE_ROOT"):
+                    if attempt % 20 == 0 and wake and not os.environ.get("KITE_ROOT"):
                         start("background")
                     time.sleep(0.1)
             raise SystemExit("Kite's service doesn't start. To see why: kite serve")

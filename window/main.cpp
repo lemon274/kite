@@ -84,7 +84,10 @@ public:
         m_size = readSize();
         m_again.setSingleShot(true);
         connect(&m_again, &QTimer::timeout, this, &Kite::open);
-        connect(&m_line, &QLocalSocket::connected, this, [this] { send({{"do", "watch"}}); });
+        connect(&m_line, &QLocalSocket::connected, this, [this] {
+            m_tries = 60;                       // it is there; whoever stops it now means it
+            send({{"do", "watch"}, {"window", true}});
+        });
         connect(&m_line, &QLocalSocket::readyRead, this, &Kite::read);
         connect(&m_line, &QLocalSocket::disconnected, this, &Kite::lost);
         connect(&m_line, &QLocalSocket::errorOccurred, this, &Kite::lost);
@@ -186,9 +189,10 @@ private:
             m_state.clear();
             emit stateChanged();
         }
-        if (!m_tried && qEnvironmentVariableIsEmpty("KITE_ROOT"))
+        // More than once, as the service of a window that was just closed may still be leaving.
+        if (m_tries % 10 == 0 && m_tries < 60 && qEnvironmentVariableIsEmpty("KITE_ROOT"))
             QProcess::startDetached("systemctl", {"--user", "start", "kite.service"});
-        m_tried = true;
+        ++m_tries;
         m_again.start(300);
     }
 
@@ -224,8 +228,7 @@ private:
     QVariantMap m_state;
     QHash<int, QJSValue> m_waiting;
     QString m_accent, m_shade;
-    int m_count = 0, m_size = 100;
-    bool m_tried = false;
+    int m_count = 0, m_size = 100, m_tries = 0;
 };
 
 namespace {

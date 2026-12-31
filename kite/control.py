@@ -9,10 +9,37 @@ from .common import Problem, gb, where
 
 
 class Control:
-    def __init__(self, manager):
-        self.manager = manager
+    """With `while_open` Kite is only there while someone uses it: a moment after
+    the last window or terminal has gone, however it went, `ending` is set."""
+
+    def __init__(self, manager, ending=None, while_open=False):
+        self.manager, self.ending, self.while_open = manager, ending, while_open
+        self.lines, self.windows, self.last = 0, 0, None
+        manager.stays = not while_open
+
+    def came(self):
+        self.lines += 1
+        if self.last:
+            self.last.cancel()
+
+    def went(self):
+        self.lines -= 1
+        if not self.lines:
+            self.nobody(1)               # it may be opened again at once
+
+    def nobody(self, seconds):
+        if self.while_open:
+            self.last = asyncio.get_running_loop().call_later(seconds, self.ending.set)
+
+    def window(self, more):
+        self.windows += more
+        self.manager.stays = not self.while_open or self.windows > 0
 
     async def start(self):
+        await self.listen()
+        self.nobody(20)                  # whoever started it is on the way
+
+    async def listen(self):
         path = self.manager.paths.control
         path.unlink(missing_ok=True)
         old = os.umask(0o177)
@@ -27,7 +54,8 @@ class Control:
             if writer.transport.get_write_buffer_size() < 4 << 20:
                 writer.write(text.encode() + b"\n")
 
-        jobs, looking = set(), None
+        jobs, looking, window = set(), None, False
+        self.came()
         try:
             while line := await reader.readline():
                 try:
@@ -36,6 +64,9 @@ class Control:
                 except (ValueError, AssertionError):
                     break
                 if wish.get("do") == "watch":
+                    if wish.get("window") and not window:
+                        window = True
+                        self.window(1)
                     self.manager.watchers.add(show)
                     looking = looking or asyncio.create_task(self.look_at_card())
                     self.manager.spawn(self.manager.scan())
@@ -50,6 +81,9 @@ class Control:
             self.manager.watchers.discard(show)
             if looking:
                 looking.cancel()
+            if window:
+                self.window(-1)
+            self.went()                  # before what it still asked for, which may take minutes
             if jobs:
                 await asyncio.wait(jobs)
             writer.close()
