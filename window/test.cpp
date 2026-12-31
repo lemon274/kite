@@ -598,7 +598,7 @@ private slots:
 
     void aLongTitleStaysInTheWindow() {
         open("empty", 1080, 820);
-        kite->value = {{"repo", "a/b"}, {"title", "Llama 3.2 8X3B MOE Dark Champion Instruct uncensored abliterated 18.4B"}, {"by", "someone"}, {"best", 0}, {"sizes", QVariantList{QVariantMap{{"title", "Q8_0"}, {"note", ""}, {"text", "18.2 GB"}, {"file", "big.gguf"}, {"main", true}}}}};
+        kite->value = {{"repo", "a/b"}, {"title", "Someone Example 4.5 8X3B MOE Extended Instruct experimental preview 18.4B"}, {"by", "someone"}, {"best", 0}, {"sizes", QVariantList{QVariantMap{{"title", "Q8_0"}, {"note", ""}, {"text", "18.2 GB"}, {"file", "big.gguf"}, {"main", true}}}}};
         QVariantMap next = state("empty");
         QVariantList suggestions = next["suggestions"].toList();
         QVariantMap first = suggestions[0].toMap();
