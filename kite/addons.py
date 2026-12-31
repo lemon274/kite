@@ -100,6 +100,7 @@ class Suggestion:
     kind: str = ""
     stems: list = field(default_factory=list)
     spread: bool = False      # much larger than the card, with its experts in normal memory
+    needs: list = field(default_factory=list)  # for each size: the PC it is meant for has this much, of the card and normal memory together
 
 
 class Kite:
@@ -162,12 +163,17 @@ class Kite:
         functions("on_request", look=look)
         self.hooks.append(look)
 
-    def suggest(self, name, title, sizes, repo, by="", about="", extra=(), kind="", stems=(), spread=False):
-        """A model on the first screen. Each size: what to call it, its file, how many bytes, and a note."""
+    def suggest(self, name, title, sizes, repo, by="", about="", extra=(), kind="", stems=(), spread=False, needs=()):
+        """A model on the first screen. Each size: what to call it, its file, how many bytes, and a note.
+        Of a model in several files it is the first file, and the bytes of them all. With `needs`, a
+        number of bytes for each size, Kite advises the first one this PC is large enough for."""
         sizes = [(str(size), str(file), int(count), text(note)) for size, file, count, note in sizes]
         if not sizes or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
             raise ValueError(f"{name}: it needs a repo, as in owner/name, and at least one size")
-        self.suggestions.append(Suggestion(str(name), str(title), text(by), text(about), repo, sizes, texts(extra or ()), text(kind), texts(stems or ()), bool(spread)))
+        needs = [int(count) for count in needs]
+        if needs and len(needs) != len(sizes):
+            raise ValueError(f"{name}: needs has to have one number for each size")
+        self.suggestions.append(Suggestion(str(name), str(title), text(by), text(about), repo, sizes, texts(extra or ()), text(kind), texts(stems or ()), bool(spread), needs))
 
     def neighbour(self, unit, title, free=None):
         """Another program that uses the card, and the command that makes it let go."""

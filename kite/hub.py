@@ -5,6 +5,7 @@ These are the only two places Kite ever connects to, and only for this."""
 import errno
 import hashlib
 import http.client
+import io
 import json
 import re
 import shutil
@@ -12,8 +13,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from . import gguf
 from .common import Problem, gb
 from .models import MAKERS, PART, SIZE
 
@@ -121,9 +124,32 @@ def nice_name(repo):
     return MAKERS.sub("", SIZE.sub("", name)).replace("-", " ").replace("_", " ").strip()
 
 
+def look_for_tables(found):
+    """How much of each size would stay on the disk: a table like that has the last of its files for
+    itself, and the first bytes of that one tell. Sizes often share a table, so few have to be asked for."""
+    last = {size["files"][-1]["size"]: size["files"][-1]["path"] for size in found["sizes"] if len(size["files"]) > 1}
+
+    def table(length, path):
+        try:
+            request = urllib.request.Request(link(found["repo"], found["commit"], path), headers={**AGENT, "Range": "bytes=0-262143"})
+            with urllib.request.urlopen(request, timeout=10) as answer:
+                return gguf.facts(io.BytesIO(answer.read(1 << 18)), length)["kite.table"]
+        except (OSError, ValueError, http.client.HTTPException, Problem):
+            return 0                             # then all of it counts, as it does for other models
+    asked = [one for one in last.items() if one[0] > gguf.LARGE_TABLE]
+    with ThreadPoolExecutor(8) as several:
+        known = dict(zip((length for length, _ in asked), several.map(lambda one: table(*one), asked)))
+    for size in found["sizes"]:
+        size["table"] = known.get(size["files"][-1]["size"], 0) if len(size["files"]) > 1 else 0
+
+
+def in_memory(size):
+    return size["bytes"] - size.get("table", 0)
+
+
 def best(sizes, room):
     """The largest that fits with room for a chat; if none does, the smallest one that is still any good."""
-    fitting = [size for size in sizes if size["bytes"] * 1.03 + (1600 << 20) <= room and size["bits"] <= 16]
+    fitting = [size for size in sizes if in_memory(size) * 1.03 + (1600 << 20) <= room and size["bits"] <= 16]
     if fitting:
         return max(fitting, key=lambda size: size["bytes"])
     decent = [size for size in sizes if size["bits"] >= 4]

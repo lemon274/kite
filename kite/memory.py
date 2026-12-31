@@ -39,9 +39,10 @@ def chat(meta, tokens, batch=512):
 
 def weights(meta, bytes_):
     """The part of the file that goes on the card. The word table stays in
-    normal memory, unless the model uses it for its output as well."""
-    table = meta.get("kite.word_table", 0)
-    return bytes_ - table if meta.get("kite.has_output") else bytes_
+    normal memory, unless the model uses it for its output as well. A very large
+    table of word pairs isn't in memory at all: that one is read from the disk."""
+    table = meta.get("kite.word_table", 0) if meta.get("kite.has_output") else 0
+    return bytes_ - table - meta.get("kite.table", 0)
 
 
 # -------------------------------------------------- the PC's normal memory

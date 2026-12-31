@@ -9,6 +9,8 @@ from .common import Problem
 SCALARS = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
 LONGEST_KEPT = 2048  # of a list; word lists are far longer, and only their length matters
 LARGEST_HEADER = 256 << 20
+TABLE = "per_layer_token_embd.weight"    # a table of word pairs and the like, of which each word needs a few rows
+LARGE_TABLE = 4 << 30                    # from here on llama.cpp leaves it on the disk and reads those rows when it needs them
 EXPERTS = re.compile(r"_(?:ch)?exps\b")  # those that take turns; the one they share is called shexp
 
 
@@ -53,35 +55,52 @@ class Reader:
 
 
 def read(path):
-    """The facts in the file, plus the size of its word table, output and experts."""
+    """The facts in the file, plus the size of its word table, output, experts and the table that stays on the disk."""
     with open(path, "rb") as file:
-        reader = Reader(file)
-        if reader.take(4) != b"GGUF":
-            raise Problem("This file isn't a GGUF model.")
-        if reader.number("I") not in (2, 3):
-            raise Problem("This model file is newer than Kite can read.")
-        tensors, count = reader.number("Q"), reader.number("Q")
-        if tensors > 1 << 20 or count > 1 << 16:
+        length = file.seek(0, 2)
+        file.seek(0)
+        return facts(file, length)
+
+
+def facts(file, length):
+    """The same of a file that may be here only as far as its header goes; `length` is what all of it has."""
+    reader = Reader(file)
+    if reader.take(4) != b"GGUF":
+        raise Problem("This file isn't a GGUF model.")
+    if reader.number("I") not in (2, 3):
+        raise Problem("This model file is newer than Kite can read.")
+    tensors, count = reader.number("Q"), reader.number("Q")
+    if tensors > 1 << 20 or count > 1 << 16:
+        raise Problem("This model file is damaged.")
+    meta = {}
+    for _ in range(count):
+        key = reader.text()
+        meta[key] = reader.value(reader.number("I"))
+    places = []
+    for _ in range(tensors):
+        name, dims = reader.text(), reader.number("I")
+        if dims > 8:
             raise Problem("This model file is damaged.")
-        meta = {}
-        for _ in range(count):
-            key = reader.text()
-            meta[key] = reader.value(reader.number("I"))
-        places = []
-        for _ in range(tensors):
-            name, dims = reader.text(), reader.number("I")
-            if dims > 8:
-                raise Problem("This model file is damaged.")
-            reader.take(8 * dims + 4)
-            places.append((reader.number("Q"), name))
-        places.sort()
-        file.seek(0, 2)
-        ends = [place for place, _ in places[1:]] + [file.tell()]
-        sizes = {name: end - place for (place, name), end in zip(places, ends)}
+        reader.take(8 * dims + 4)
+        places.append((reader.number("Q"), name))
+    places.sort()
+    ends = [place for place, _ in places[1:]] + [length]
+    sizes = {name: end - place for (place, name), end in zip(places, ends)}
     meta["kite.word_table"] = sizes.get("token_embd.weight", 0)
     meta["kite.has_output"] = "output.weight" in sizes
     meta["kite.experts"] = sum(size for name, size in sizes.items() if EXPERTS.search(name))
+    meta["kite.table"] = sizes.get(TABLE, 0) if sizes.get(TABLE, 0) > LARGE_TABLE else 0
     return meta
+
+
+def read_all(files):
+    """The same of a model in several files. The first has the facts, and any of them may have the rest."""
+    first, *others = map(read, files)
+    for other in others:
+        for key in ("kite.word_table", "kite.experts", "kite.table"):
+            first[key] += other[key]
+        first["kite.has_output"] |= other["kite.has_output"]
+    return first
 
 
 def fact(meta, name, fallback=None):

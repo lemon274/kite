@@ -861,11 +861,15 @@ class Manager:
 
     async def look(self, text):
         await self.card.look()
-        found = await asyncio.to_thread(getting.look, text, self.kite.suggestions, (self.card.free + self._ours()) or 8 << 30)
+        found = await asyncio.to_thread(getting.look, text, self.kite.suggestions, (self.card.free + self._ours()) or 8 << 30, self.whole())
         if "list" not in found:
             self.found[found["repo"]] = found
             found["engine"] = self._engine_note(found["kind"])
         return getting.summary(found)
+
+    def whole(self):
+        """All the memory of this PC, the card's too."""
+        return self.card.total + ((self.pc["memory"] or {}).get("total") or memory.all_of_it())
 
     def _engine_note(self, kind):
         engine = self.engine_for(kind)
@@ -1267,7 +1271,7 @@ class Manager:
         free = self.card.free + self._ours()
         need = [bytes_ + (700 << 20) for _, _, bytes_, _ in one.sizes]
         return {"name": one.name, "title": one.title, "by": one.by, "about": one.about, "repo": one.repo, "have": have, "spread": one.spread,
-                "best": getting.fitting([bytes_ for _, _, bytes_, _ in one.sizes], free) if free and not one.spread else 0,
+                "best": getting.advised(one, free, self.whole()),
                 "sizes": [{"title": title, "quant": hub.quant(place), "bytes": bytes_, "text": gb(bytes_), "note": note, "over": max(0, need[i] - free) if free and not one.spread else 0} for i, (title, place, bytes_, note) in enumerate(one.sizes)]}
 
     def _model(self, model):
@@ -1309,7 +1313,7 @@ class Manager:
             rows.append(self._engine_row(choice, wanted, labels, speeds))
         measured = next((row["speed"] for row in reversed(speeds) if row["with"] == labels), None)
         return {
-            "id": model.id, "name": model.name, "also": model.also, "title": model.title, "maker": model.maker, "scale": model.scale, "size": model.size, "bytes": model.bytes, "text": gb(model.bytes), "file": str(model.path),
+            "id": model.id, "name": model.name, "also": model.also, "title": model.title, "maker": model.maker, "scale": model.scale, "size": model.size, "bytes": model.bytes, "text": gb(model.bytes), "on_disk": model.table, "file": str(model.path),
             "state": state, "quiet_in": round(run.quiet.when() - self.loop.time()) if run and run.quiet else None, "note": self.notes.get(model.id, ""),
             "loading_for": round(time.monotonic() - run.started) if run and run.state == "starting" else 0, "loads_in": self.facts["loads"].get(model.id, 0),
             "last": self.speeds.get(model.id), "live": self.live.get(run.number) if run else None, "measured": measured,

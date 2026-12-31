@@ -179,6 +179,14 @@ ColumnLayout {
             text: "Show all " + result.sizes.length + " sizes"
             onClicked: page.all = true
         }
+        Link {
+            // What is suggested are the few that suit most people. Its maker may have twenty.
+            visible: !!page.found?.name && !!result.sizes[0]?.from
+            Layout.topMargin: 4
+            Layout.leftMargin: 14
+            text: "Every size its maker has"
+            onClicked: page.look(result.sizes[0].from + ":all", null)
+        }
         Code { visible: result.oneRepo && !!result.sizes[0]?.from; Layout.fillWidth: true; Layout.topMargin: 8; Layout.leftMargin: 14; text: "huggingface.co/" + result.sizes[0]?.from; font.pixelSize: 12; color: Look.faint; wrapMode: Text.WrapAnywhere }
         Words {
             visible: text !== ""

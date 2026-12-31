@@ -6,10 +6,11 @@ of them. That is all it does: no chat window, and nothing is ever saved.
 - **Dory 2.0**, NVIDIA's looped model, with one to four loops
 - **Glimmer 1.5**, Meta's 30B model for code
 - **NemoChonk Nano**, Mistral's 95B model, which lives mostly in normal memory
+- **Qwen4 35B**, Alibaba's, with a size for a card of 16 GB and one for a card of 8 GB
 - any other model llama.cpp can run
 
 Open **Kite** from the app launcher, press **Get it**, and point an app at
-`http://127.0.0.1:8085/v1` with the name `dory-2.0`, `glimmer-1.5` or `nemochonk`. It works
+`http://127.0.0.1:8085/v1` with the name `dory-2.0`, `glimmer-1.5`, `nemochonk` or `qwen4`. It works
 like OpenAI's API and needs no key. The model loads when an app asks for it, and
 leaves the card after 15 minutes without a request.
 
@@ -121,6 +122,21 @@ suggests such a model with `spread=True`.
 
 It holds on to that normal memory only when 10 GB stays free for other programs.
 More, Normal memory changes that.
+
+Qwen4 comes in two files. The second is a table of word pairs, 11 to 20 GB, of which
+each word needs a few rows. It stays on the disk, so it takes no memory, and Kite
+doesn't hold on to normal memory for such a model. That goes for any model with such
+a table. Some, and Qwen4 is one, also have a small part that guesses the next words.
+More, Write ahead turns it on. That is for models that fit on the card as a whole: for
+one that is partly in normal memory it was no faster here, or slower.
+
+| Qwen4 35B | for a card of | and normal memory of | download | wrote here, tokens/s |
+|---|---|---|---|---|
+| UD-Q6_K_XL | 16 GB | 64 GB | 49.5 GB | 75–92 |
+| UD-IQ4_XS | 8 GB | 32 GB | 30.7 GB | 113–121 |
+
+Both were measured on a card of 16 GB. Kept to what a card of 8 GB has,
+UD-IQ4_XS wrote 62–79 tokens/s.
 
 NemoChonk has a second engine, [Strata](https://github.com/Niko1221/Strata). Under
 Settings, Engine, you choose which one runs it. Strata is a download of 720 MB, and
