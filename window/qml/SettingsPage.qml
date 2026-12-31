@@ -200,7 +200,7 @@ ColumnLayout {
         spacing: 8
         Repeater {
             model: [["Up, Down", "The model before or after this one"], ["Ctrl+Enter", "Load the model in view"], ["Shift+Esc", "Take every model off the card"], ["N", "Add a model"],
-                    ["Ctrl+Plus, Ctrl+Minus, Ctrl+0", "Larger, smaller or usual text"], ["Q", "Close the window. The models go on"]]
+                    ["Ctrl+Plus, Ctrl+Minus, Ctrl+0", "Larger, smaller or usual text"], ["Ctrl+Q", "Close Kite. The models leave the card, unless kite serve runs it"]]
             RowLayout {
                 id: shortcut
                 required property var modelData

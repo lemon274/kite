@@ -5,13 +5,14 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import time
 import types
 import unittest
 
-from world import GB, World, manager_module
+from world import GB, SOURCE, World, manager_module
 
-from kite import VERSION, control, getting, hub, update
+from kite import VERSION, control, door, getting, hub, update
 from kite.common import Problem
 
 
@@ -24,6 +25,92 @@ class Answering(World):
         self.assertEqual(status, 200)
         self.assertTrue({"dory-2.0", "dory-2.0@4", "glimmer-1.5", "glimmer-1.5@low", "tiny-thinker-1b"} <= set(names), names)
         self.assertEqual(len(self.kite.running), 0)
+
+    async def test_apps_learn_what_a_model_can_do(self):
+        async def told(name):
+            status, row = await self.ask(f"/v1/models/{name}", method="GET")
+            self.assertEqual(status, 200, name)
+            return row
+        row = await told("glimmer-1.5")
+        self.assertEqual((row["id"], row["name"], row["context_length"], row["architecture"]["input_modalities"]), ("glimmer-1.5", "Glimmer 1.5", 32768, ["text"]))
+        self.assertIn("Low", row["thinking"])
+        self.assertIn(row, (await self.ask("/v1/models", method="GET"))[1]["data"])
+        self.assertEqual([(row["id"], row["name"]) for row in (await told("glimmer-1.5@low"), await told("glimmer-1.5%40low"))], [("glimmer-1.5@low", "Glimmer 1.5 @low")] * 2)
+        self.assertEqual((await told("tiny-thinker-1b"))["thinking"], ["On", "Off"])
+        await self.kite.set(self.kite.model("glimmer-1.5"), "context", "64K")
+        for _ in range(100):           # the door is told, which takes a moment
+            if (row := await told("glimmer-1.5"))["context_length"] == 65536:
+                break
+            await asyncio.sleep(0.02)
+        self.assertEqual(row["context_length"], 65536)
+        status, found = await self.ask("/v1/models/nothing", method="GET")
+        self.assertEqual(status, 404)
+        self.assertIn("nothing", found["error"]["message"])
+        self.assertEqual(len(self.kite.running), 0)
+
+    async def test_pi_on_another_pc(self):
+        node = shutil.which("node")
+        if not node or tuple(map(int, subprocess.run([node, "--version"], capture_output=True, text=True).stdout.strip("v\n").split(".")[:2])) < (23, 6):
+            self.skipTest("there is no Node here that reads TypeScript")
+        await self.kite.set(self.kite.model("glimmer-1.5"), "context", "128K")
+        script = f"const {{ default: start }} = await import({json.dumps((SOURCE / 'extensions/kite.ts').as_uri())}); await start({{ registerProvider: (_, one) => console.log(JSON.stringify(one.models)), on() {{}} }});"
+        run = await asyncio.create_subprocess_exec(node, "--input-type=module", "-e", script, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, "KITE_URL": f"http://127.0.0.1:{self.kite.port}/v1"})
+        said, wrong = await asyncio.wait_for(run.communicate(), 30)
+        self.assertTrue(said, wrong.decode())
+        found = {one["id"]: one for one in json.loads(said)}
+        self.assertEqual(set(found), {"dory-2.0", "glimmer-1.5", "tiny-thinker-1b"})
+        self.assertEqual([found["glimmer-1.5"][key] for key in ("name", "contextWindow", "reasoning", "input")], ["Glimmer 1.5", 131072, True, ["text"]])
+
+    async def test_a_short_reply_says_little_about_the_speed(self):
+        await self.chat("tiny-thinker-1b")
+        await self.until(lambda: self.kite.speeds)
+        [one] = self.kite.running.values()
+
+        def after(wrote, speed, read=20):
+            self.kite._speed(one, {"cache_n": 1000, "prompt_n": read, "prompt_ms": 14.0, "predicted_n": wrote, "predicted_per_second": speed})
+            last = self.shown("tiny-thinker-1b")["last"]
+            return last["speed"], last["wrote"], last["long"]
+        self.assertEqual(after(30, 236), (50.5, 40, False))      # the first one was longer
+        self.assertEqual(after(60, 180), (180, 60, False))
+        self.assertEqual(after(500, 147), (147, 500, True))
+        self.assertEqual(after(40, 236, read=7), (147, 500, True))
+        last = self.shown("tiny-thinker-1b")["last"]
+        self.assertEqual((last["wait"], last["read"], last["filled"], last["room"]), (0.014, 7, 1047, 32768))        # these are the last one's
+        self.assertEqual(after(120, 150), (150, 120, True))
+        await self.kite.unload()
+        await self.chat("tiny-thinker-1b")                       # loaded anew, maybe with other settings
+        await self.until(lambda: self.shown("tiny-thinker-1b")["last"]["wrote"] == 40)
+
+    async def test_a_request_that_fails_is_said(self):
+        failed = lambda: (self.shown("tiny-thinker-1b")["failed"] or {}).get("text", "")       # noqa: E731
+        status, found = await self.chat("tiny-thinker-1b", "TOOLONG")
+        self.assertEqual((status, found["error"]["n_prompt_tokens"]), (400, 71204))              # the app still gets all of it
+        await self.until(failed)
+        self.assertEqual(failed(), "It was 71,204 tokens long, and the context has room for 32,768. Choose a longer context, or start a new chat in the app.")
+        await self.chat("tiny-thinker-1b")
+        await self.until(lambda: not failed())                   # it goes well again
+        await self.chat("tiny-thinker-1b", "REFUSE")
+        await self.until(failed)
+        self.assertEqual(failed(), "llama.cpp answered /v1/chat/completions with error 400. The app was told why.")
+        await self.raw(self.request(body={"model": "tiny-thinker-1b", "stream": True, "messages": "CRASH"}))
+        await self.until(lambda: self.kite.troubles)
+        await asyncio.sleep(0.1)
+        self.assertEqual(failed(), "")                           # that is said by itself
+        [one] = [await self.kite.ready(self.kite.model("tiny-thinker-1b"), by_user=True)]
+        for asked, status, said in ((30000, 400, "It was 30,000 tokens long. With the reply it asked for, that is more than the 32,768"), (0, 501, "llama.cpp can't do /v1/embeddings with this model."), (0, 0, "llama.cpp broke off")):
+            self.kite._heard({"failed": one.number, "path": "/v1/embeddings", "status": status, "asked": asked})
+            self.assertIn(said, failed())
+        await self.kite.unload()
+        await self.kite.ready(self.kite.model("tiny-thinker-1b"), by_user=True)
+        self.assertEqual(failed(), "")
+
+    def test_how_engines_say_that_it_is_too_long(self):
+        for said, asked in ((b'{"error":{"code":400,"message":"request (2854 tokens) exceeds the available context size (1024 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":2854,"n_ctx":1024}}', 2854),
+                            (b'{"error":{"message":"request exceeds the context window: prompt (70123 tokens) leaves no room to answer in the context (65536); requests are never truncated"}}', 70123),
+                            (b'{"error":{"message":"prompt is too long: 9 tokens > 8 maximum; request exceeds the context window: the prompt (65000 tokens) leaves 528 of the 65536-token context"}}', 65000),
+                            (b'{"error":{"message":"he said \\"n_prompt_tokens\\": 5"}}', None)):
+            found = door.TOO_LONG.search(said)
+            self.assertEqual(int(found[1] or found[2]) if found else None, asked, said)
 
     async def test_a_chat(self):
         status, found = await self.chat("dory-2.0@4", temperature=0.5, tools=[{"x": "ü\ud800"}])
@@ -479,7 +566,7 @@ class NothingStays(World):
 
     async def test_nothing_is_kept(self):
         mark = "my-secret-7391"
-        for word in ("", "REFUSE ", "CRASH ", "MAKE-ERROR ", "SHOUT-ERROR ", "SLOW "):
+        for word in ("", "REFUSE ", "TOOLONG ", "CRASH ", "MAKE-ERROR ", "SHOUT-ERROR ", "SLOW "):
             await self.chat("dory-2.0", word + mark)
         await self.until(lambda: not any(one.busy for one in self.kite.running.values()))
         await self.chat("broken-9b", mark)

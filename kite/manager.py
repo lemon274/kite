@@ -22,6 +22,7 @@ from .common import Paths, Problem, gb, read_json, told, where, write_json
 from .models import Library, plain
 
 BIG = 1 << 30       # another program with this much of the card "has" it
+LONG = 100          # tokens: a shorter reply says little about how fast a model writes
 LOOKS = {"": "Like the desktop", "light": "Light", "dark": "Dark"}
 QUIET = {"5": "5 minutes", "15": "15 minutes", "60": "1 hour", "0": "Never"}
 
@@ -48,7 +49,7 @@ class Manager:
         self.jobs = set()
         self.desk = getting.Desk(self)
         self.troubles, self.crashes, self.notes = {}, {}, {}
-        self.speeds, self.live, self.refused, self.asked_for = {}, {}, [], None
+        self.speeds, self.live, self.failed, self.refused, self.asked_for = {}, {}, {}, [], None
         self.switches, self.removed, self.found, self.newer = collections.deque(maxlen=8), {}, {}, None
         self.watchers, self.told, self.flush, self.inner = set(), "", None, collections.deque(maxlen=20)
         self.door = self.door_writer = self.listening = None
@@ -250,8 +251,18 @@ class Manager:
             if settings and len(here := [one.title for one in self.engines_for(model.kind) if self.build_of(one)]) > 1:
                 options["engine"] = here
             names = [f"{model.name}@{plain(label)}" for one in settings if one.names for label in one.labels(model)]
-            rows.append({"id": model.id, "name": model.name, "also": model.also, "options": options, "names": names})
+            rows.append({"id": model.id, "name": model.name, "also": model.also, "options": options, "names": names, "title": model.title, **self._for_apps(model, settings)})
         self.to_door(state={"models": rows, "port": self.port, "origins": self.settings["origins"], "network": self.wide, "key": self.settings["key"], "called": network.names()})
+
+    def _for_apps(self, model, settings):
+        """What an app can plan with before it uses a model: how it is set now."""
+        try:
+            labels, engine = addons.chosen_for(model, settings, self.saved(model)), self.engine_of(model)
+            context = addons.arguments(self.kite, model, settings, labels).get("--ctx-size", 32768)
+            return {"context": context, "pictures": bool(model.pictures) and (engine.llama or engine.pictures) and labels.get("pictures") != "Off",
+                    "thinking": next((one.labels(model) for one in settings if one.key == "thinking"), [])}
+        except Exception:                  # as above
+            return {"context": 0, "pictures": False, "thinking": []}
 
     def _heard(self, message):
         if "ask" in message:
@@ -273,6 +284,9 @@ class Manager:
         elif "speed" in message:
             if one := self.running.get(message["speed"]):
                 self._speed(one, message["numbers"])
+        elif "failed" in message:
+            if one := self.running.get(message["failed"]):
+                self._request_failed(one, **{key: message[key] for key in ("path", "status", "asked") if key in message})
         elif "measured" in message:
             if waiting := self.measured.pop(message["measured"], None):
                 if not waiting.done():
@@ -315,9 +329,31 @@ class Manager:
             self._rest(one)
 
     def _speed(self, one, numbers):
+        """What the window says of the last reply. Its speed comes from one that was long enough to tell:
+        after a longer one of the same load, a short reply only changes the rest."""
         self.live.pop(one.number, None)
-        if numbers.get("predicted_n", 0) >= 8:
-            self.speeds[one.model.id] = {"speed": numbers.get("predicted_per_second", 0), "wait": numbers.get("prompt_ms", 0) / 1000, "read": numbers.get("prompt_n", 0), "wrote": numbers.get("predicted_n", 0)}
+        self.failed.pop(one.model.id, None)
+        read, wrote = numbers.get("prompt_n", 0), numbers.get("predicted_n", 0)
+        if wrote < 8:
+            return
+        speed, before = {"speed": numbers.get("predicted_per_second", 0), "wrote": wrote, "load": one.number}, self.speeds.get(one.model.id)
+        if before and before["load"] == one.number and wrote < min(LONG, before["wrote"]):
+            speed = {key: before[key] for key in speed}
+        self.speeds[one.model.id] = {**speed, "long": speed["wrote"] >= LONG, "wait": numbers.get("prompt_ms", 0) / 1000, "read": read,
+                                     "filled": numbers.get("cache_n", 0) + read + wrote, "room": one.flags.get("--ctx-size", 32768)}
+
+    def _request_failed(self, one, path, status=0, asked=0):
+        """The app is told why by the engine. This is for whoever wonders at the app, in the window."""
+        room = one.flags.get("--ctx-size", 32768)
+        if asked:
+            text = f"It was {asked:,} tokens long" + (f", and the context has room for {room:,}." if asked >= room else f". With the reply it asked for, that is more than the {room:,} the context has room for.") + " Choose a longer context, or start a new chat in the app."
+        elif status == 501:
+            text = f"{one.engine.title} can't do {path} with this model."
+        elif status:
+            text = f"{one.engine.title} answered {path} with error {status}. The app was told why."
+        else:
+            text = f"{one.engine.title} broke off before the reply was complete."
+        self.failed[one.model.id] = {"when": round(time.time()), "text": text}
 
     # ----------------------------------------------------------- what it knows
 
@@ -549,6 +585,7 @@ class Manager:
         one.wish, one.loads, one.asked_by_user = False, {"engine", *(setting.key for setting in settings if setting.args)}, by_user
         self.running[one.number] = one
         self.notes.pop(model.id, None)
+        self.failed.pop(model.id, None)
         self.changed()
         try:
             await one.start(self.paths.running, self._ended)
@@ -750,6 +787,7 @@ class Manager:
             if not waiting.done():
                 waiting.set_result({})
         if state == "ready" and not self.ending:
+            self.failed.pop(one.model.id, None)        # said below, and better
             self.crashes.setdefault(one.model.id, []).append(time.monotonic())
             sign = f"signal {code - 128}" if code > 128 else f"code {code}"
             reason = "The graphics card ran full." if self.card.total and self.card.free < 200 << 20 else f"Its program ended with {sign}."
@@ -894,6 +932,7 @@ class Manager:
             raise Problem(f"{model.title} has no such setting.", 404)
         self.settings["models"].setdefault(model.id, {})[key] = label
         self.save()
+        self.tell_door()                         # apps ask for the context, and whether it sees pictures
         if one.args and (card := self.troubles.get("card")) and card["actions"][0]["model"] == model.id:
             self.troubles.pop("card")        # it was about the settings before
         for action in self.troubles.get(model.id, {}).get("actions", ()):
@@ -1395,7 +1434,7 @@ class Manager:
             "id": model.id, "name": model.name, "also": model.also, "title": model.title, "maker": model.maker, "scale": model.scale, "size": model.size, "bytes": model.bytes, "text": gb(model.bytes), "on_disk": model.table, "mixture": bool(model.fact("expert_count", 0)), "file": str(model.path),
             "state": state, "quiet_in": round(run.quiet.when() - self.loop.time()) if run and run.quiet else None, "note": self.notes.get(model.id, ""),
             "loading_for": round(time.monotonic() - run.started) if run and run.state == "starting" else 0, "loads_in": self.facts["loads"].get(model.id, 0),
-            "last": self.speeds.get(model.id), "live": self.live.get(run.number) if run else None, "measured": measured,
+            "last": self.speeds.get(model.id), "live": self.live.get(run.number) if run else None, "measured": measured, "failed": self.failed.get(model.id),
             "busy": run.busy if run and not run.measuring else 0, "used": self.used.get(model.id), "leaves": self._would_go(model, need) if state == "off" else [],
             "settings": rows, "sampling": picks, "running": run.chosen if run else None,
             "need": need, "spread": spread, "short": max(0, need["least"] - free) if self.card.total else 0, "spill": spill, "on_card": run.on_card if run else 0,

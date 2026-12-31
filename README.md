@@ -215,7 +215,7 @@ version, or get something, and never otherwise.
 bin/install
 ```
 
-It needs an NVIDIA card, `python`, `bubblewrap` and Qt 6; building Dory's engine
+It needs an NVIDIA card, `python`, `bubblewrap` and Qt 6 with `qt6-svg`; building Dory's engine
 also needs `cuda`, `cmake`, `git` and `gcc`. Everything goes to `~/.local`:
 
 | | |
@@ -251,8 +251,8 @@ Open Kite, start pi again and choose one with `/model`. Each comes with the cont
 and pictures it has in Kite, and what you add to Kite later is there the next time
 pi starts. pi needs room to work: give the model a context of 64K or more in Kite if
 the card allows it. For a Kite on another PC, set `KITE_URL` to its address, such as
-`http://192.168.1.20:8085/v1`, and `KITE_KEY` to its key if it asks for one; pi then
-learns only the names.
+`http://192.168.1.20:8085/v1`, and `KITE_KEY` to its key if it asks for one. pi
+learns the same from there.
 
 ## On Windows
 
