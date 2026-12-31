@@ -14,8 +14,8 @@ check without one is checked there, on every change: see the Actions page.
 
 No administrator is needed. It gets a Python of its own and Qt, checks both, and
 puts Kite in the Start menu. Kite runs while its window is open, and nothing of it
-after that. To update, close it and do the same with a newer ZIP; Settings can look
-whether there is one. To remove it, use **Installed apps** in Windows' settings;
+after that. To update, press **Look for a newer one** and then **Update** in
+Settings: Kite closes, its installer shows what it does, and Kite opens again. To remove it, use **Installed apps** in Windows' settings;
 models and settings stay.
 
 In a new terminal the `kite` command works as in the main README. `kite stop`

@@ -25,7 +25,8 @@ kite network on          let other devices use Kite; off stops it
 kite network key         have them give a key, or a new one; no-key stops that
 kite status              what is going on (--json for everything)
 kite reload              read the add-ons again
-kite update              look for a newer llama.cpp and get it, and for a newer Kite
+kite update              look for a newer llama.cpp and get it, and for a newer Kite;
+                         with --kite, get that Kite and install it
 kite serve               run Kite without its window, until Ctrl+C
 
 Apps can use Kite while its window is open, and closing it ends everything."""
@@ -53,7 +54,10 @@ class Line:
     def ask(self, **wish):
         self.file.write(json.dumps({"id": 1, **wish}).encode() + b"\n")
         self.file.flush()
-        reply = json.loads(self.file.readline() or b'{"error": "The service stopped."}')
+        try:
+            reply = json.loads(self.file.readline() or json.dumps({"error": STOPPED}))
+        except ConnectionError:
+            reply = {"error": STOPPED}
         if "error" in reply:
             raise SystemExit(reply["error"])
         return reply.get("value")
@@ -72,6 +76,9 @@ def name_and_choices(line, text):
     if not model:
         raise SystemExit(f"There is no model called {text}. " + (f"Kite has: {', '.join(row['name'] for row in rows)}." if rows else "Kite has none yet; try: kite add dory-2.0"))
     return model["id"], chosen
+
+
+STOPPED = "The service stopped."
 
 
 def show_getting(line, id_, file):
@@ -102,6 +109,31 @@ def show_getting(line, id_, file):
             time.sleep(1)
     except KeyboardInterrupt:
         print("\nIt goes on " + ("without this terminal" if state["stays"] else "when you open Kite") + ". To cancel it: kite remove " + shlex.quote(stem(file)))
+
+
+def newer_kite(line):
+    news = line.ask(do="newer_kite")
+    if not news["version"]:
+        return print(f"Kite {news['now']} is the newest.")
+    print(f"Installing Kite {news['version']}. This takes the models off the card, and an open window opens again by itself.", flush=True)
+    try:
+        line.ask(do="update_kite")
+        return print("Its installer goes on in a window of its own.")       # on Windows
+    except SystemExit as gone:
+        if str(gone) != STOPPED:
+            raise
+    until = time.monotonic() + 100
+    while time.monotonic() < until:          # the service has made way for the new one, or for the old one again
+        time.sleep(1)
+        try:
+            now = Line().ask(do="state")
+        except SystemExit:
+            continue
+        if now["version"] == news["version"]:
+            return print("Done.")
+        if any(one.get("key") == "update" for one in now["troubles"]):
+            break
+    raise SystemExit("It couldn't be installed. Open Kite to see why.")
 
 
 def stem(file):
@@ -232,6 +264,8 @@ def main(arguments):
     elif what == "reload":
         for one in line.ask(do="reload"):
             print(f"{one['name']:16} {one['error'] or 'on'}")
+    elif what == "update" and "--kite" in rest:
+        newer_kite(line)
     elif what == "update":
         found = line.ask(do="newer")
         if found["version"]:
@@ -241,4 +275,4 @@ def main(arguments):
         else:
             print(f"llama.cpp {found['now']} is the newest.")
         news = line.ask(do="newer_kite")
-        print(f"There is a newer Kite, with {news['count']} change{'s' if news['count'] > 1 else ''}: {news['link']}" if news["count"] else "Kite is the newest too.")
+        print(f"There is Kite {news['version']}: {news['link']}\nTo install it: kite update --kite" if news["version"] else f"Kite {news['now']} is the newest too.")

@@ -97,21 +97,27 @@ ColumnLayout {
             }
         }
         Line {
+            id: own
             readonly property var news: kite.state.kite_newer ?? null
             title: "Kite " + (kite.state.version ?? "")
             note: page.kiteProblem ? page.kiteProblem
-                : news?.count ? (news.count > 1 ? "There are " + news.count + " newer changes. The last one: " : "There is a newer one: ") + (news.news[0] ?? "") + ". To get it: git pull, then bin/install."
-                : news ? "This is the newest." : "Kite only looks when you ask it to."
+                : news?.step === "getting" ? "Getting " + news.version + ", " + Say.size(news.done) + " of " + Say.size(news.size)
+                : news?.step ? "Installing " + news.version + ". That can take a minute, and then Kite opens again by itself."
+                : news?.version ? news.version + " is newer: " + (news.news.length ? news.news.join(" ") + " " : "") + "Updating closes Kite for a moment and takes the models off the card."
+                : news?.fresh ? "Updated just now." : news ? "This is the newest." : "Kite only looks when you ask it to."
             Btn {
-                enabled: !page.lookingAtKite
-                text: page.lookingAtKite ? "Looking" : "Look for a newer one"
+                enabled: !page.lookingAtKite && !own.news?.step
+                kind: own.news?.version ? "strong" : "plain"
+                text: own.news?.step ? "Updating" : page.lookingAtKite ? "Looking" : own.news?.version ? "Update" : "Look for a newer one"
                 onClicked: {
                     page.kiteProblem = "";
+                    if (own.news?.version)
+                        return kite.ask({ "do": "update_kite" }, (value, error) => { page.kiteProblem = error; });
                     page.lookingAtKite = true;
                     kite.ask({ "do": "newer_kite" }, (value, error) => { page.lookingAtKite = false; page.kiteProblem = error; });
                 }
             }
-            Btn { visible: (parent.parent.news?.count ?? 0) > 0; text: "What is new"; hint: "Opens GitHub"; onClicked: kite.openOutside(kite.state.kite_newer.link) }
+            Btn { visible: !!own.news?.version; text: "What is new"; hint: "Opens GitHub"; onClicked: kite.openOutside(kite.state.kite_newer.link) }
         }
         Line {
             title: "llama.cpp " + ((kite.state.engines ?? []).find(one => one.key === "llama")?.version || "")

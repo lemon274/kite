@@ -171,6 +171,8 @@ class Control:
             return await manager.look_for_newer()
         if what == "newer_kite":
             return await manager.look_for_newer_kite()
+        if what == "update_kite":
+            return await manager.get_newer_kite()
         if what == "update":
             return await manager.get_newer()
         if what == "previous":

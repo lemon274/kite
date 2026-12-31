@@ -1,15 +1,17 @@
 """The whole service, with everything real but the engine and the card."""
 
 import asyncio
+import hashlib
 import json
 import os
+import shutil
 import time
 import types
 import unittest
 
 from world import GB, World, manager_module
 
-from kite import control, getting, hub
+from kite import VERSION, control, getting, hub, update
 from kite.common import Problem
 
 
@@ -188,28 +190,67 @@ class Answering(World):
         disk = self.kite.state()["disk"]
         self.assertEqual(disk["room"], max(0, disk["free"] - disk["spare"] - GB + 1000))       # what is still coming needs its place
 
-    async def test_looking_for_a_newer_kite(self):
-        asked = []
+    def release(self, version, says=None, **more):
+        """One on a GitHub that is only made up, with a real archive."""
+        inside, packed = self.root / f"kite-{version}", self.root / f"kite-{version}.{update.KIND}"
+        for name, text in (("kite/__init__.py", f'VERSION = "{says or version}"\n'), ("bin/install", "#!/bin/sh\n")):
+            (inside / name).parent.mkdir(parents=True, exist_ok=True)
+            (inside / name).write_text(text)
+        shutil.make_archive(str(self.root / f"kite-{version}"), "zip" if update.KIND == "zip" else "gztar", self.root, inside.name)
+        data = packed.read_bytes()
+        found = {"tag_name": f"v{version}", "body": "Words\n- One is new.\n- Two is better.\r\n", "assets": [
+            {"name": packed.name, "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest(), "browser_download_url": f"https://github.com/lemon274/kite/releases/download/v{version}/{packed.name}"}]}
+        found["assets"][0].update(more)
 
-        def answer(url, seconds=30):
-            asked.append(url)
-            return {"ahead_by": 2, "commits": [{"commit": {"message": "First\n\nMore"}}, {"commit": {"message": "Second"}}]}
-        for name, new in (("get_json", answer), ("built_from", lambda: "a" * 40)):
+        def fetch(url, path, size, sha256, stop, tell):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            tell("getting", size)
+            return path
+        for name, new in (("get_json", lambda url, seconds=30: found), ("fetch", fetch)):
             self.addCleanup(setattr, hub, name, getattr(hub, name))
             setattr(hub, name, new)
-        found = await self.kite.look_for_newer_kite()
-        self.assertEqual((found["count"], found["news"], self.kite.state()["kite_newer"]), (2, ["Second", "First"], found))
-        self.assertEqual(asked, [f"https://api.github.com/repos/lemon274/kite/compare/{'a' * 40}...main"])
 
-        def gone(url, seconds=30):
+    async def test_which_kite_is_newer(self):
+        first, second = (int(part) for part in VERSION.split("."))
+        for version, newer in ((VERSION, False), ("0.9", False), (f"{first}.{second}.1", True), (f"{first}.{second + 9}", True), (f"{first + 1}.0", True)):
+            self.release(version)
+            self.assertEqual(bool((await self.kite.look_for_newer_kite())["version"]), newer, version)
+        self.assertEqual(self.kite.state()["kite_newer"]["news"], ["One is new.", "Two is better."])
+        for more in ({"digest": None}, {"digest": "sha256:12"}, {"name": "other"}, {"browser_download_url": "https://github.com/someone/kite/releases/download/v99.0/x"}):
+            self.release("99.0", **more)
+            with self.assertRaisesRegex(Problem, "aren't complete"):
+                await self.kite.look_for_newer_kite()
+
+        def none(url, seconds=30):
             raise Problem("It isn't there.", 404)
-        hub.get_json = gone
-        with self.assertRaises(Problem) as told:
-            await self.kite.look_for_newer_kite()
-        self.assertIn("aren't on GitHub", told.exception.text)
-        hub.built_from = lambda: ""
+        hub.get_json = none
+        self.assertEqual((await self.kite.look_for_newer_kite())["version"], "")
+
+    async def test_installing_a_newer_kite(self):
+        done = []
+
+        async def install(paths, new):
+            done.append((self.kite.state()["kite_newer"]["step"], (new / "bin/install").exists(), new.name))
+            raise Problem("It didn't work.", detail="the last words")
+        self.addCleanup(setattr, update, "install", update.install)
+        update.install = install
+        self.release("99.0")
         with self.assertRaises(Problem):
-            await self.kite.look_for_newer_kite()
+            await self.kite.get_newer_kite()
+        self.assertEqual(done, [("installing", True, "kite-99.0")])
+        self.assertEqual((self.kite.kite_newer["step"], self.kite.troubles["update"]["detail"]), ("", "the last words"))      # it can be tried again
+        self.release("99.1", says="1.0")
+        self.kite.kite_newer = None
+        with self.assertRaisesRegex(Problem, "isn't the version"):
+            await self.kite.get_newer_kite()
+        self.assertEqual(len(done), 1)
+
+        # The Kite that starts after it says how it went, once.
+        wanted = update.folder(self.paths) / "wanted"
+        for version, here in (("99.0", False), (VERSION, True)):
+            wanted.write_text(version)
+            self.assertEqual((update.outcome(self.paths), update.outcome(self.paths)), ((version, here), None))
 
     async def test_the_colours(self):
         self.kite.change("look", "light")

@@ -35,6 +35,8 @@ def get_json(url, seconds=30):
             return json.loads(answer.read(64 << 20))
     except urllib.error.HTTPError as error:
         place = urllib.parse.urlsplit(url).netloc
+        if place == "api.github.com" and error.code in (403, 429):
+            raise Problem("GitHub was asked too often from this address. Try again in an hour.", 429) from None
         if error.code in (401, 403, 404):
             raise Problem("It isn't there, or it isn't public.", 404) from None
         raise Problem(f"{place} answered with an error ({error.code}). Try again later.") from None

@@ -1,0 +1,23 @@
+name: Release
+# git tag v1.2 && git push origin v1.2, once kite/__init__.py and CHANGES.md say so too
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Its two files, and what is new
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -qx "VERSION = \"$version\"" kite/__init__.py || { echo "kite/__init__.py has another version"; exit 1; }
+          awk -v part="## $version" '/^## /{on = $0 == part; next} on' CHANGES.md > notes.md
+          grep -q '^- ' notes.md || { echo "CHANGES.md says nothing about $version"; exit 1; }
+          for kind in tar.gz zip; do git archive --format=$kind --prefix="kite-$version/" -o "kite-$version.$kind" HEAD; done
+          tar -xOf "kite-$version.tar.gz" "kite-$version/share/commit" | grep -qx "$GITHUB_SHA"
+      - run: gh release create "$GITHUB_REF_NAME" kite-*.tar.gz kite-*.zip --verify-tag --title "Kite ${GITHUB_REF_NAME#v}" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

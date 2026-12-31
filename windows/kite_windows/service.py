@@ -121,6 +121,15 @@ class SleepGuard:
             self.power.close()
 
 
+async def install(paths, new):
+    """The installer of a newer Kite, in a window of its own. It ends this
+    service and opens Kite again; Kite's window closes itself for it."""
+    try:
+        subprocess.Popen(f'cmd.exe /d /c ""{new / "windows/Install Kite.cmd"}""', cwd=new, creationflags=subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_BREAKAWAY_FROM_JOB)
+    except OSError as error:
+        raise Problem(f"The installer doesn't start ({error.strerror}). It is here: {new / 'windows'}") from None
+
+
 async def serve(while_open=False):
     import msvcrt
     paths = Paths()
@@ -132,7 +141,7 @@ async def serve(while_open=False):
     except OSError:
         return print("Kite's service is already running.")
     api.no_crash_windows()
-    together = api.Job()
+    together = api.Job(leave=True)      # the installer of a newer Kite
     together.add()                 # whatever happens to this program, no model stays behind
     one, ending = Manager(paths), asyncio.Event()
     await one.start()

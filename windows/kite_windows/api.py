@@ -32,9 +32,10 @@ class _Limits(Structure):     # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 class Job:
     """Programs that end together: when this is closed, or when Kite is gone, however that happens."""
 
-    def __init__(self):
+    def __init__(self, leave=False):
+        """With `leave` a program in it can start one that stays, if it says so."""
         self.handle = kernel.CreateJobObjectW(None, None)
-        limits = _Limits(flags=0x2000)            # KILL_ON_JOB_CLOSE
+        limits = _Limits(flags=0x2000 | (0x800 if leave else 0))            # KILL_ON_JOB_CLOSE, BREAKAWAY_OK
         kernel.SetInformationJobObject(self.handle, 9, byref(limits), sizeof(limits))
 
     def add(self, pid=None):

@@ -11,7 +11,6 @@ WORDS = {
             "But Windows may move parts of a chat to its page file, and Kite's programs aren't locked in here as they are on Linux. Kite goes online only to",
         "This PC's firewall still keeps them out. Run this in a terminal to let them in:": "Windows' firewall still keeps them out. Switch this off and on again and say yes when Windows asks, or type:",
         "such as ~/gguf": "such as D:\\\\models",
-        "To get it: git pull, then bin/install.": "To get it, download the ZIP from GitHub and open Install Kite in it.",
     },
     "Connect.qml": {     # PowerShell's own way; it has curl too, but breaks the quotes in what it is given
         """["curl ", " --json '", "'"]""": """["(irm ", " -Method Post -ContentType application/json -Body '", "').choices.message.content"]""",
