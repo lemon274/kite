@@ -118,7 +118,8 @@ class Pieces(unittest.TestCase):
 
     def test_an_installer_outlives_the_service(self):
         code = "import subprocess, sys, time; print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], creationflags=int(sys.argv[1])).pid, flush=True); time.sleep(30)"
-        for flags, stays in ((subprocess.CREATE_BREAKAWAY_FROM_JOB, True), (0, False)):
+        own = subprocess.CREATE_NEW_CONSOLE         # as the installer has: a console ends with the job, and all in it
+        for flags, stays in ((own | subprocess.CREATE_BREAKAWAY_FROM_JOB, True), (own, False)):
             job = api.Job(leave=True)
             one = subprocess.Popen([python(), "-c", "import sys; sys.stdin.readline(); " + code, str(flags)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
             job.add(one.pid)
