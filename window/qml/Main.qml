@@ -85,7 +85,8 @@ T.ApplicationWindow {
         let up = item;
         while (up && up !== columns)
             up = up.parent;
-        if (!up || item.visualFocus === false)
+        // A button that is off while it is at work leaves the focus to the whole page, and that is nothing to go to.
+        if (!up || item.visualFocus === false || !item.activeFocusOnTab)
             return;
         const y = item.mapToItem(columns, 0, 0).y + columns.y;
         if (y < flick.contentY + 20)
@@ -94,6 +95,13 @@ T.ApplicationWindow {
             scroll(y + item.height + 40 - flick.height - flick.contentY);
     }
     function scroll(by: real): void { flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, flick.contentY + by)); }
+
+    // What a click brought may be further down than the window goes.
+    function reveal(item: Item): void {
+        glide.to = Math.max(0, Math.min(flick.contentHeight - flick.height, flick.contentY + item.mapToItem(flick, 0, 0).y - 20));
+        glide.restart();
+    }
+    NumberAnimation { id: glide; target: flick; property: "contentY"; duration: 220; easing.type: Easing.OutCubic }
 
     readonly property bool typing: !!activeFocusItem && "cursorPosition" in activeFocusItem
     Shortcut { sequence: "PgUp"; enabled: !win.typing; onActivated: win.scroll(60 - flick.height) }

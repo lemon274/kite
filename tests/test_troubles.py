@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from world import GB, SOURCE, World, gguf, manager_module
 
-from kite import addons, engines, getting, hub
+from kite import addons, engines, fits, getting, hub
 from kite.addons import Git, Release
 from kite.common import Paths, Problem, write_json
 from kite.control import Control
@@ -921,7 +921,7 @@ class Getting(World):
                     "sizes": [{"title": name, "note": "", "file": f"Some-30B-{name}.gguf", "bytes": 6000, "items": [self.item("a/Some-30B-GGUF", f"Some-30B-{name}.gguf")]} for name in names]}
 
         lists = iter((found(["Q4_K_M"]), found(["BF16", "Q8_0", "Q4_K_M"]), found(["BF16"])))
-        real, getting.look = getting.look, lambda text, suggestions, room, whole=0: next(lists)
+        real, getting.look = getting.look, lambda text, kite, pc: next(lists)
         self.addCleanup(setattr, getting, "look", real)
         shown = (await self.kite.look("x"))["sizes"][0]["file"]
         self.kite.found.clear()                            # as after a restart
@@ -940,7 +940,7 @@ class Getting(World):
 
         real, hub.files = hub.files, files
         self.addCleanup(setattr, hub, "files", real)
-        look = lambda text: getting.look(text, self.kite.kite.suggestions, 12 * GB)
+        look = lambda text: getting.look(text, self.kite.kite, fits.PC(12 * GB, 40 * GB, 60 * GB))
         found = look(f"{repo}:Q4_K_M")
         self.assertEqual((found["missing"], [size["title"] for size in found["sizes"]]), ("", ["Q4_K_M"]))
         found = look(f"{repo}:Q3_K_M")

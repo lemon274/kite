@@ -93,6 +93,21 @@ def facts(file, length):
     return meta
 
 
+def begin(file):
+    """What the first bytes of a file say, as far as they go. The facts of its kind come before its long word lists."""
+    reader, meta = Reader(file), {}
+    if reader.take(4) != b"GGUF" or reader.number("I") not in (2, 3):
+        return meta
+    reader.number("Q")
+    try:
+        for _ in range(min(reader.number("Q"), 1 << 16)):
+            key = reader.text()
+            meta[key] = reader.value(reader.number("I"))
+    except Problem:                              # this is where they end
+        pass
+    return meta
+
+
 def read_all(files):
     """The same of a model in several files. The first has the facts, and any of them may have the rest."""
     first, *others = map(read, files)

@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import PORT, VERSION, addons, engines, getting, hub, memory, network, sandbox, update
+from . import PORT, VERSION, addons, engines, fits, getting, hub, memory, network, sandbox, update
 from .addons import Git, Release
 from .card import Card, program
 from .common import Paths, Problem, gb, read_json, told, where, write_json
@@ -540,7 +540,7 @@ class Manager:
             if labels == before:
                 break
         # It can't do with less, and the whole PC would stand still. Strata took 3.5 GB besides the experts, and the desktop needs some.
-        if engine.spread and (spare := addons.free_memory()) and spare < (wants := model.experts + (6 << 30)):
+        if engine.spread and (spare := addons.free_memory()) and spare < (wants := model.experts + engine.beside):
             raise Problem(f"{engine.title} needs {gb(wants)} of normal memory for {model.title}, and only {gb(spare)} is free. Close something large, or choose {self.engine_for(model.kind).title}, which can do with less.")
         # Nothing waits between here and the list of what is running, so going to sleep can't miss it.
         self.count += 1
@@ -861,15 +861,16 @@ class Manager:
 
     async def look(self, text):
         await self.card.look()
-        found = await asyncio.to_thread(getting.look, text, self.kite.suggestions, (self.card.free + self._ours()) or 8 << 30, self.whole())
+        found = await asyncio.to_thread(getting.look, text, self.kite, self.this_pc())
         if "list" not in found:
             self.found[found["repo"]] = found
             found["engine"] = self._engine_note(found["kind"])
         return getting.summary(found)
 
-    def whole(self):
-        """All the memory of this PC, the card's too."""
-        return self.card.total + ((self.pc["memory"] or {}).get("total") or memory.all_of_it())
+    def this_pc(self):
+        """What there is for a model: all that is free, and what Kite's own would leave."""
+        normal = self.pc["memory"] or {"total": memory.all_of_it(), "free": addons.free_memory(), "ours": 0}
+        return fits.PC(self.card.free + self._ours() if self.card.total else 0, normal["free"] + normal["ours"], normal["total"], self.card.total)
 
     def _engine_note(self, kind):
         engine = self.engine_for(kind)
@@ -877,7 +878,7 @@ class Manager:
         if engine.kinds and not build:
             return f"It needs {engine.title}. Kite makes that on this PC, once, in about 7 minutes." if isinstance(engine.source, Git) else f"It needs {engine.title}, which comes with it."
         if not engine.kinds and kind and build and build.kinds and kind not in build.kinds:
-            return "This model is newer than your llama.cpp. Look for a newer one in Settings first."
+            return "This model is newer than your llama.cpp. Update it in Settings first."
         return ""
 
     async def get(self, repo, index=None, file=None):
@@ -1189,7 +1190,7 @@ class Manager:
             "version": VERSION, "build": self.build, "address": f"http://127.0.0.1:{self.port}/v1", "port": self.port, "open": self.door_state == "open", "stays": self.stays, "network": self._network(),
             "card": {"name": self.card.name.replace("NVIDIA ", "").replace("GeForce ", ""), "total": self.card.total, "free": self.card.free, "ours": self._ours(),
                      "others": [{"name": name, "used": used} for name, used in self._others()]},
-            **self.pc,
+            **self.pc, "largest": fits.largest(self.this_pc()),
             "models": models,
             "removed": [{"id": id_, "title": entry["model"].title} for id_, entry in self.removed.items() if "gone" not in entry],
             "getting": [one.show() for one in self.desk.all.values() if one.items],
@@ -1270,9 +1271,10 @@ class Manager:
         have = any(model.name.partition(":")[0] == one.name for model in self.models())
         free = self.card.free + self._ours()
         need = [bytes_ + (700 << 20) for _, _, bytes_, _ in one.sizes]
+        fit, best = getting.advised(one, self.kite, self.this_pc())
         return {"name": one.name, "title": one.title, "by": one.by, "about": one.about, "repo": one.repo, "have": have, "spread": one.spread,
-                "best": getting.advised(one, free, self.whole()),
-                "sizes": [{"title": title, "quant": hub.quant(place), "bytes": bytes_, "text": gb(bytes_), "note": note, "over": max(0, need[i] - free) if free and not one.spread else 0} for i, (title, place, bytes_, note) in enumerate(one.sizes)]}
+                "best": best,
+                "sizes": [{"title": title, "quant": hub.quant(place), "bytes": bytes_, "text": gb(bytes_), "note": note, "fit": fit[i], "over": max(0, need[i] - free) if free and not one.spread else 0} for i, (title, place, bytes_, note) in enumerate(one.sizes)]}
 
     def _model(self, model):
         try:
@@ -1313,7 +1315,7 @@ class Manager:
             rows.append(self._engine_row(choice, wanted, labels, speeds))
         measured = next((row["speed"] for row in reversed(speeds) if row["with"] == labels), None)
         return {
-            "id": model.id, "name": model.name, "also": model.also, "title": model.title, "maker": model.maker, "scale": model.scale, "size": model.size, "bytes": model.bytes, "text": gb(model.bytes), "on_disk": model.table, "file": str(model.path),
+            "id": model.id, "name": model.name, "also": model.also, "title": model.title, "maker": model.maker, "scale": model.scale, "size": model.size, "bytes": model.bytes, "text": gb(model.bytes), "on_disk": model.table, "mixture": bool(model.fact("expert_count", 0)), "file": str(model.path),
             "state": state, "quiet_in": round(run.quiet.when() - self.loop.time()) if run and run.quiet else None, "note": self.notes.get(model.id, ""),
             "loading_for": round(time.monotonic() - run.started) if run and run.state == "starting" else 0, "loads_in": self.facts["loads"].get(model.id, 0),
             "last": self.speeds.get(model.id), "live": self.live.get(run.number) if run else None, "measured": measured,
@@ -1322,7 +1324,7 @@ class Manager:
             "need": need, "spread": spread, "short": max(0, need["least"] - free) if self.card.total else 0, "spill": spill, "on_card": run.on_card if run else 0,
             "engine": {"title": engine.title, "version": build.version if build else "", "ready": bool(build), "made": isinstance(engine.source, Git),
                        "chosen": wanted.title, "here": len([one for one in choice if self.build_of(one)]),
-                       "getting": coming.show() if (coming := wanted.key and (self._coming(engine.key) or self._coming(wanted.key))) else None}, "error": error, "pictures": bool(model.pictures) and engine.llama,
+                       "getting": coming.show() if (coming := wanted.key and (self._coming(engine.key) or self._coming(wanted.key))) else None}, "error": error, "pictures": bool(model.pictures) and (engine.llama or engine.pictures),
         }
 
 

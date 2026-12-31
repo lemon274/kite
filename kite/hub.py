@@ -124,6 +124,20 @@ def nice_name(repo):
     return MAKERS.sub("", SIZE.sub("", name)).replace("-", " ").replace("_", " ").strip()
 
 
+def first_bytes(found, path):
+    request = urllib.request.Request(link(found["repo"], found["commit"], path), headers={**AGENT, "Range": "bytes=0-262143"})
+    with urllib.request.urlopen(request, timeout=10) as answer:
+        return io.BytesIO(answer.read(1 << 18))
+
+
+def facts_of(found):
+    """What a model says of itself; all its sizes say the same."""
+    try:
+        return gguf.begin(first_bytes(found, found["sizes"][-1]["files"][0]["path"]))
+    except (OSError, ValueError, http.client.HTTPException, Problem):
+        return {}
+
+
 def look_for_tables(found):
     """How much of each size would stay on the disk: a table like that has the last of its files for
     itself, and the first bytes of that one tell. Sizes often share a table, so few have to be asked for."""
@@ -131,9 +145,7 @@ def look_for_tables(found):
 
     def table(length, path):
         try:
-            request = urllib.request.Request(link(found["repo"], found["commit"], path), headers={**AGENT, "Range": "bytes=0-262143"})
-            with urllib.request.urlopen(request, timeout=10) as answer:
-                return gguf.facts(io.BytesIO(answer.read(1 << 18)), length)["kite.table"]
+            return gguf.facts(first_bytes(found, path), length)["kite.table"]
         except (OSError, ValueError, http.client.HTTPException, Problem):
             return 0                             # then all of it counts, as it does for other models
     asked = [one for one in last.items() if one[0] > gguf.LARGE_TABLE]

@@ -28,7 +28,7 @@ kite set dory-2.0 loops 3  change a setting
 kite unload                take it off the card
 kite network on            let other devices use Kite, or off
 kite network key           have them give a key; no-key stops that
-kite update                look for a newer llama.cpp and get it, and for a newer Kite
+kite update                update llama.cpp, and check for a newer Kite
 ```
 
 Kite runs while its window is open. Closing the window ends everything: the model
@@ -89,7 +89,7 @@ What `setup(kite)` can call:
 | `kite.flags(kinds, make)` | Options a kind of model always starts with. |
 | `kite.memory(kinds, count)` | How much of the card a chat takes, when Kite's own sum isn't right for it. |
 | `kite.on_request(look)` | Sees each request, and may change `request.body`, also the model's name in it. |
-| `kite.suggest(name, title, ...)` | A model on the first screen. |
+| `kite.suggest(name, title, ...)` | A model on the first screen. With `facts`, some of what its file says of itself, Kite tells whether it fits the PC. |
 | `kite.neighbour(unit, title, free)` | Another program that uses the card, and the command that makes it let go. |
 
 A mistake in an add-on never stops Kite. What fails is left out: the whole file
@@ -120,6 +120,11 @@ each word. Kite keeps them all in normal memory and lets llama.cpp move the ones
 a chat uses most to the card, so it takes whatever room is free there. An add-on
 suggests such a model with `spread=True`.
 
+Before you download a model, each of its sizes says whether it fits this PC: on the
+card, beside it in normal memory, just about, slowly or not at all, and how much
+context there is room for. Kite works that out from the first bytes of the file and
+from what is free now, so closing other programs can change it.
+
 It holds on to that normal memory only when 10 GB stays free for other programs.
 More, Normal memory changes that.
 
@@ -138,8 +143,8 @@ one that is partly in normal memory it was no faster here, or slower.
 Both were measured on an RTX 4080 SUPER with 16 GB. Kept to what a card of 8 GB has,
 UD-IQ4_XS wrote 62–79 tokens/s.
 
-NemoChonk has a second engine, [Strata](https://github.com/Niko1221/Strata). Under
-Settings, Engine, you choose which one runs it. Strata is a download of 720 MB, and
+NemoChonk and Qwen4 have a second engine, [Strata](https://github.com/Niko1221/Strata). Under
+Settings, Engine, you choose which one runs it. Strata is a download of 720 MB for NemoChonk and 940 MB for Qwen4, and
 until it is here llama.cpp goes on. **Compare engines** measures both on your PC.
 With 16 GB of card (an RTX 4080 SUPER) and 60 GB of normal memory:
 
@@ -150,8 +155,17 @@ With 16 GB of card (an RTX 4080 SUPER) and 60 GB of normal memory:
 | looks at pictures | yes | no |
 | normal memory | does with less | needs about 34 GB free |
 
+| Qwen4 35B UD-Q6_K_XL | llama.cpp | Strata |
+|---|---|---|
+| writes, tokens/s | 75–92 | 110–125 |
+| reads, tokens/s | 1,700–2,600 | 4,700–6,300 |
+| looks at pictures | yes | yes |
+| normal memory | does with less | needs about 33 GB free |
+
+Kept to 7 GB of the card, Strata wrote 81–98 tokens/s with that same file. With UD-IQ4_XS it has not been tried.
+
 On Windows, Strata has not been tried on a PC with a card yet. For models that fit on the card as a whole
-llama.cpp was as fast or faster, so Kite offers it for this one only.
+llama.cpp was as fast or faster, so Kite offers it for these two only.
 
 ## Nothing is saved
 
@@ -194,7 +208,7 @@ also needs `cuda`, `cmake`, `git` and `gcc`. Everything goes to `~/.local`:
 | `~/.local/share/kite` | models and engines |
 | `~/.config/kite` | settings and your own add-ons |
 
-To update, press **Look for a newer one** and then **Update** in Settings, or type
+To update, press **Check for updates** and then **Update** in Settings, or type
 `kite update --kite`. Kite gets the newest release from GitHub, checks it, installs
 it the same way, and opens again. If the new one doesn't start, the one before comes
 back. After a `git pull` you can also run `bin/install` yourself. The window follows the desktop's light or dark look, or the one you choose there.

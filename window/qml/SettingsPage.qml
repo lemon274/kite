@@ -103,12 +103,12 @@ ColumnLayout {
             note: page.kiteProblem ? page.kiteProblem
                 : news?.step === "getting" ? "Getting " + news.version + ", " + Say.size(news.done) + " of " + Say.size(news.size)
                 : news?.step ? "Installing " + news.version + ". That can take a minute, and then Kite opens again by itself."
-                : news?.version ? news.version + " is newer: " + (news.news.length ? news.news.join(" ") + " " : "") + "Updating closes Kite for a moment and takes the models off the card."
-                : news?.fresh ? "Updated just now." : news ? "This is the newest." : "Kite only looks when you ask it to."
+                : news?.version ? news.version + " is out: " + (news.news.length ? news.news.join(" ") + " " : "") + "Updating closes Kite for a moment and takes the models off the card."
+                : news?.fresh ? "Updated just now." : news ? "Up to date." : "Kite only checks when you ask."
             Btn {
                 enabled: !page.lookingAtKite && !own.news?.step
                 kind: own.news?.version ? "strong" : "plain"
-                text: own.news?.step ? "Updating" : page.lookingAtKite ? "Looking" : own.news?.version ? "Update" : "Look for a newer one"
+                text: own.news?.step ? "Updating" : page.lookingAtKite ? "Checking" : own.news?.version ? "Update" : "Check for updates"
                 onClicked: {
                     page.kiteProblem = "";
                     if (own.news?.version)
@@ -123,12 +123,12 @@ ColumnLayout {
             title: "llama.cpp " + ((kite.state.engines ?? []).find(one => one.key === "llama")?.version || "")
             note: page.problem ? page.problem
                 : page.newer?.step ? "Getting " + page.newer.version + ", " + Say.size(page.newer.done) + " of " + Say.size(page.newer.size)
-                : page.newer?.version ? page.newer.version + " is newer, " + Say.size(page.newer.size) + "."
+                : page.newer?.version ? page.newer.version + " is out, " + Say.size(page.newer.size) + "."
                 : page.newer?.done ? "Updated. It is used from the next load on."
-                : page.newer ? "This is the newest." : "Runs the ordinary models. Newer ones can run models that came out since."
+                : page.newer ? "Up to date." : "Runs most models. Updates add support for newer ones."
             Btn {
                 enabled: !page.looking && !page.newer?.step
-                text: page.newer?.version ? "Get it" : page.looking ? "Looking" : "Look for a newer one"
+                text: page.newer?.version ? "Update" : page.looking ? "Checking" : "Check for updates"
                 onClicked: {
                     page.problem = "";
                     page.looking = true;

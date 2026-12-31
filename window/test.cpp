@@ -20,6 +20,8 @@ public:
     QVariantMap state, value;
     QString accent, error;
     double zoom = 1;
+    bool silent = false;        // it takes a while to answer, until answer()
+    QJSValue waiting;
     QList<QVariantMap> asked;
     bool ready() const { return !state.isEmpty(); }
     void show(const QVariantMap &next) {
@@ -29,9 +31,12 @@ public:
     }
     Q_INVOKABLE void ask(const QVariantMap &wish, const QJSValue &then = {}) {
         asked << wish;
-        if (then.isCallable())
+        if (silent)
+            waiting = then;
+        else if (then.isCallable())
             then.call({qjsEngine(this)->toScriptValue(value), error, QString()});
     }
+    void answer() { waiting.call({qjsEngine(this)->toScriptValue(value), error, QString()}); }
     Q_INVOKABLE void copy(const QString &) {}
     Q_INVOKABLE void openOutside(const QString &) {}
     Q_INVOKABLE void larger(int) {}
@@ -245,6 +250,68 @@ private slots:
         QCOMPARE(kite->asked.last()["file"].toString(), "small.gguf");
     }
 
+    void whatThisPCIsGoodForIsSaid() {
+        open("empty", 1080, 900);
+        QVariantMap next = state("empty");
+        next["card"] = QVariantMap{{"name", "RTX 4080 SUPER"}, {"total", 17179869184.0}, {"free", 1e10}, {"ours", 0}, {"others", QVariantList{}}};
+        next["memory"] = QVariantMap{{"total", 64424509440.0}, {"free", 4e10}, {"ours", 0}};
+        next["largest"] = QVariantMap{{"whole", QVariantMap{{"bytes", 14431090114.0}, {"scale", 25}}}, {"experts", QVariantMap{{"bytes", 59787624727.0}, {"scale", 105}}}};
+        kite->show(next);
+        QVERIFY(says("Your RTX 4080 SUPER can run models of up to 13 GB, about 25B. With your 60 GB of memory, a mixture of experts can be up to 56 GB, about 105B."));
+        next["largest"] = QVariantMap{{"whole", QVariantMap{{"bytes", 14431090114.0}, {"scale", 25}}}, {"experts", QVariant()}};
+        kite->show(next);
+        QVERIFY(says("Your RTX 4080 SUPER can run models of up to 13 GB, about 25B."));
+    }
+
+    void eachSizeSaysWhetherItFits() {
+        open("empty", 1080, 900);
+        auto size = [](const char *title, const char *level, const char *text) {
+            return QVariantMap{{"title", title}, {"note", QString(title) + " note"}, {"text", "9 GB"}, {"file", QString(title) + ".gguf"}, {"from", "a/b"}, {"main", true}, {"fit", QVariantMap{{"level", level}, {"text", text}, {"more", QString(title) + " more."}, {"context", 65536}}}};
+        };
+        kite->value = {{"repo", "a/b"}, {"title", "B"}, {"by", "a"}, {"best", 1}, {"mixture", "Mixture of experts"}, {"sizes", QVariantList{size("Big", "large", "Too large for this PC."), size("Small", "fits", "Fits your PC. Room for 64K of context.")}}};
+        click("Other sizes");
+        QTest::qWait(30);
+        QVERIFY(says("Mixture of experts") && says("Too large for this PC.") && says("Fits your PC. Room for 64K of context."));
+        QVERIFY(says("Small note. Small more."));        // of the one that is chosen
+        bool other = false;
+        each(window->contentItem(), [&](QQuickItem *item) { other = other || (item->isVisible() && item->property("text").toString().contains("Big more.")); });
+        QVERIFY(!other);
+    }
+
+    void eachSizeHasItsOwnButton() {
+        open("empty", 1080, 700);
+        QVariantList sizes;
+        for (int i = 0; i < 23; ++i)
+            sizes << QVariantMap{{"title", QString("Q%1").arg(i)}, {"note", "Good"}, {"text", "9 GB"}, {"file", QString("%1.gguf").arg(i)}, {"from", "a/b"}, {"main", i < 3}};
+        kite->value = {{"repo", "a/b"}, {"title", "B"}, {"by", "a"}, {"best", 1}, {"name", "b"}, {"sizes", sizes}};
+        click("Other sizes");
+        QTest::qWait(400);
+        auto row = [&](const QString &title) {
+            QQuickItem *found = nullptr;
+            each(window->contentItem(), [&](QQuickItem *item) { if (item->property("modelData").toMap()["title"].toString() == title && item->property("taken").isValid()) found = item; });
+            return found;
+        };
+        QVERIFY(row("Q1") && !row("Q9"));
+        const double top = row("Q0")->mapToScene(QPointF(0, 0)).y(), end = row("Q2")->mapToScene(QPointF(0, row("Q2")->height())).y();
+        QVERIFY2(top > 0 && end < 700, qPrintable(QString("%1 %2").arg(top).arg(end)));        // the page went to what the click brought
+        click("Every size its maker has");
+        QTest::qWait(400);
+        QVERIFY(row("Q22"));                            // all of them, at once
+        QTest::mouseMove(window, row("Q4")->mapToScene(QPointF(60, 20)).toPoint());
+        QTest::qWait(30);
+        QQuickItem *button = nullptr;
+        each(row("Q4"), [&](QQuickItem *item) { if (item->property("text").toString() == "Get it" && item->inherits("QQuickAbstractButton")) button = item; });
+        QVERIFY(button && button->isEnabled() && button->opacity() == 1);
+        const QPoint at = button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint();
+        QVERIFY(at.y() > 0 && at.y() < 700);
+        QTest::mouseMove(window, at);
+        QTest::qWait(30);
+        QVERIFY(button->isEnabled());                   // also with the pointer on it
+        QTest::mouseClick(window, Qt::LeftButton, {}, at);
+        QCOMPARE(kite->asked.last()["do"].toString(), "get");
+        QCOMPARE(kite->asked.last()["file"].toString(), "4.gguf");
+    }
+
     void theModelItselfDoesNotHideItsName() {
         QVariantMap next = state("ready");              // its file is here, its engine isn't yet
         const QVariantMap here = next["models"].toList()[0].toMap();
@@ -276,25 +343,27 @@ private slots:
     void aFullDiskIsSaidBeforehand() {
         open("empty", 1080, 1200);                      // there is room for 4 GB
         kite->value = {{"repo", "a/b"}, {"title", "B"}, {"by", "a"}, {"best", 0}, {"sizes", QVariantList{QVariantMap{{"title", "Big"}, {"note", ""}, {"text", "9 GB"}, {"file", "big.gguf"}, {"main", true}, {"all", 9e9}}, QVariantMap{{"title", "Small"}, {"note", ""}, {"text", "2 GB"}, {"file", "small.gguf"}, {"main", true}, {"all", 2e9}}}}};
+        auto count = [&] {
+            int said = 0;
+            each(window->contentItem(), [&](QQuickItem *item) { said += item->property("text").toString() == "The disk has no room for it."; });
+            return said;
+        };
+        const int before = count();                     // of the suggestions
         click("Other sizes");
-        int said = 0;
-        each(window->contentItem(), [&](QQuickItem *item) { said += item->property("text").toString() == "The disk has no room for it."; });
-        QCOMPARE(said, 1);
+        QCOMPARE(count(), before + 1);
     }
 
     void aSizeSaysExactlyWhatItIs() {
         open("empty", 1080, 1200);
-        QVERIFY(says("All on the card (UD-Q2_K_XL), 11.6 GB. Faster, with weaker answers. The disk has no room for it."));
+        QVERIFY(says("All on the card (UD-Q2_K_XL), a download of 11.6 GB.") && says("The disk has no room for it."));
         const QVariantMap known{{"title", "Best answers"}, {"note", "Meta's own file"}, {"text", "16.2 GB"}, {"file", "Glimmer-INT4-Q4_K.gguf"}, {"main", true}, {"all", 1e9}, {"quant", "INT4-Q4_K"}, {"bits_each", 4.5}, {"from", "meta-models/Glimmer-GGUF"}, {"pictures", 1717986918.0}};
         const QVariantMap plain{{"title", "Q8_0"}, {"note", ""}, {"text", "2 GB"}, {"file", "deep/small-Q8_0.gguf"}, {"main", true}, {"all", 2e9}, {"quant", "Q8_0"}, {"bits_each", 0}, {"from", "a/b"}, {"pictures", 0}};
         kite->value = {{"repo", "a/b"}, {"title", "Glimmer 1.5"}, {"by", "Meta"}, {"best", 0}, {"sizes", QVariantList{known, plain}}};
         click("Other sizes");
-        QVERIFY(says("INT4-Q4_K") && says("4.5 bits a weight") && says("meta-models/Glimmer-GGUF/Glimmer-INT4-Q4_K.gguf"));
+        QVERIFY(says("INT4-Q4_K") && says("16.2 GB download") && says("meta-models/Glimmer-GGUF/Glimmer-INT4-Q4_K.gguf, 4.5 bits a weight"));
         int said = 0;
         each(window->contentItem(), [&](QQuickItem *item) { said += item->property("text").toString() == "Q8_0"; });
         QCOMPARE(said, 1);                              // not twice in one row
-        QVERIFY(says("a/b/small-Q8_0.gguf"));
-        QVERIFY(says("Models are mostly made with 16 bits a weight. Fewer make the file smaller and quicker, and the answers weaker. The part for pictures, 1.6 GB, is counted in."));
         kite->value = {{"repo", "a/b"}, {"title", "Small"}, {"by", "a"}, {"best", 0}, {"sizes", QVariantList{plain}}};
         click("Other sizes");                           // all from one place, which is then said once
         QVERIFY(says("small-Q8_0.gguf") && says("huggingface.co/a/b"));
@@ -388,7 +457,7 @@ private slots:
         open("settings", 1080, 1800);
         window->setProperty("open", "settings");
         QTest::qWait(30);
-        QVERIFY(says("1.2 is newer: Something is better. Something else is new. Updating closes Kite for a moment and takes the models off the card."));
+        QVERIFY(says("1.2 is out: Something is better. Something else is new. Updating closes Kite for a moment and takes the models off the card."));
         click("Update");
         QCOMPARE(kite->asked.last()["do"].toString(), "update_kite");
         QVariantMap next = state("settings"), newer = next["kite_newer"].toMap();
@@ -396,6 +465,45 @@ private slots:
         next["kite_newer"] = newer;
         kite->show(next);
         QVERIFY(says("Installing 1.2. That can take a minute, and then Kite opens again by itself."));
+    }
+
+    void aClickNeverMovesThePage() {
+        // A button that is off while it is at work gives up the focus, and gets it back.
+        for (int at = 0; at < 2; ++at) {
+            open("settings", 1080, 520);
+            window->setProperty("open", "settings");
+            QVariantMap next = state("settings");
+            next["kite_newer"] = QVariant();
+            next["newer"] = QVariant();
+            kite->show(next);
+            QTest::qWait(30);
+            QQuickItem *flick = nullptr;
+            each(window->contentItem(), [&](QQuickItem *item) { if (item->inherits("QQuickFlickable") && item->width() > 400) flick = item; });
+            QList<QQuickItem *> buttons;
+            each(window->contentItem(), [&](QQuickItem *item) { if (item->property("text").toString() == "Check for updates" && item->inherits("QQuickAbstractButton")) buttons << item; });
+            QCOMPARE(buttons.size(), 2);
+            QQuickItem *button = buttons[at];
+            for (double from_top : {-1.0, 60.0, 440.0}) {     // from the top of the page as well: there it went down
+                flick->setProperty("contentY", from_top < 0 ? 0 : flick->property("contentY").toDouble() + button->mapToScene(QPointF(0, 0)).y() - from_top);
+                QTest::qWait(30);
+                const double before = flick->property("contentY").toDouble();
+                kite->silent = true;                    // the answer takes a while
+                if (from_top < 0) {                     // it is below the window's edge there
+                    button->forceActiveFocus(Qt::MouseFocusReason);
+                    QMetaObject::invokeMethod(button, "click");
+                } else {
+                    QTest::mouseClick(window, Qt::LeftButton, {}, button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
+                }
+                QTest::qWait(30);
+                QVERIFY(!button->isEnabled());
+                QCOMPARE(flick->property("contentY").toDouble(), before);
+                kite->silent = false;
+                kite->answer();
+                QTest::qWait(60);
+                QVERIFY(button->isEnabled());
+                QCOMPARE(flick->property("contentY").toDouble(), before);
+            }
+        }
     }
 
     void theKeyIsForOtherDevices() {
@@ -458,7 +566,7 @@ private slots:
         next["suggestions"] = suggestions;
         kite->show(next);
         click("Other sizes");
-        QVERIFY(says("18.2 GB"));
+        QVERIFY(says("18.2 GB download"));
         for (int width : {1080, 760, 420, 380}) {
             resize(width, 820);
             QCOMPARE(outside(), QStringList());

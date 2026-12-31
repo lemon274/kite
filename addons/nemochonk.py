@@ -20,11 +20,12 @@ def setup(kite):
     # Eight layers look back over the chat, each with a small index; the others keep one short summary.
     kite.memory(KINDS, lambda model, chosen, tokens: tokens * 8 * (256 + 256 + 128) * 2 + (54 << 20))
 
-    kite.suggest("nemochonk", "NemoChonk Nano", by="Mistral", kind="nemochonk", spread=True, about="By far the cleverest here, and it can look at pictures. Lives mostly in normal memory. 95B",
+    kite.suggest("nemochonk", "NemoChonk Nano", by="Mistral", kind="nemochonk", spread=True, about="By far the cleverest here, and it can look at pictures. A 95B mixture of experts, mostly in normal memory",
                  repo="ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF",
-                 sizes=[("Best answers", "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ2_S.gguf", 34051706464, "Nearly the original. Needs about 30 GB of normal memory"),
-                        ("Lighter", "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ2_XXS.gguf", 28141301344, "Weaker at long coding jobs. Needs about 24 GB of normal memory")],
-                 extra=["mmproj-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf"])
+                 sizes=[("Best answers", "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ2_S.gguf", 34051706464, "Nearly the original"),
+                        ("Lighter", "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ2_XXS.gguf", 28141301344, "Weaker at long coding jobs")],
+                 extra=["mmproj-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf"],
+                 facts={"context_length": 1 << 20, "expert_count": 512, "expert_used_count": 10})
 
 
 def think(level, request):

@@ -22,7 +22,9 @@ def setup(kite):
                  repo="meta-models/Muse-Glimmer-1.5-30B-GGUF", stems=["muse-glimmer-1.5-30b"],
                  sizes=[("Best answers", "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf", 15686273440, "Meta's own file"),
                         ("All on the card", "unsloth/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-UD-Q2_K_XL.gguf", 12439331104, "Faster, with weaker answers")],
-                 extra=["mmproj-Muse-Glimmer-1.5-30B-INT4.gguf"])
+                 extra=["mmproj-Muse-Glimmer-1.5-30B-INT4.gguf"],
+                 facts={"context_length": 1 << 20, "block_count": 52, "attention.head_count": 32, "attention.head_count_kv": 2, "attention.key_length": 128, "attention.value_length": 128,
+                        "attention.sliding_window": 2048, "attention.sliding_window_pattern": 4})
 
 
 def think(level, request):

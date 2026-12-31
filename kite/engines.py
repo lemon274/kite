@@ -253,12 +253,12 @@ async def _build(source, work, stop, tell):
 # ---------------------------------------------------------- running an engine
 
 REASONS = [  # what llama.cpp says when a model doesn't load, and what it means
-    (r"unknown model architecture|unsupported model architecture|unknown projector type", "This model is newer than this version of llama.cpp. Look for a newer one in Settings."),
+    (r"unknown model architecture|unsupported model architecture|unknown projector type", "This model is newer than this version of llama.cpp. Update llama.cpp in Settings."),
     (r"not within the file bounds|invalid magic|failed to read (?:magic|key-value|tensor)|wrong number of tensors|missing tensor", "The model's file is damaged or incomplete. Remove it and get it again."),
     (r"cudaMalloc failed|unable to allocate CUDA|failed to allocate compute|failed to create context|failed to initialize the context|out of memory", "The graphics card is too full for it."),
     (r"failed to allocate buffer|cannot allocate memory", "There isn't enough normal memory for it."),
     (r"chat template parsing error", "The model's own chat template has an error, so llama.cpp refuses it."),
-    (r"failed to load multimodal model", "Its picture part doesn't fit this version of llama.cpp. Switch Pictures off, or look for a newer llama.cpp in Settings."),
+    (r"failed to load multimodal model", "Its picture part doesn't fit this version of llama.cpp. Switch Pictures off, or update llama.cpp in Settings."),
     (r"invalid argument|error while handling argument", "This version of llama.cpp doesn't know one of the settings."),
 ]
 

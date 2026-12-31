@@ -96,8 +96,8 @@ def for_windows(load):
             if isinstance(source, Release):
                 source.files = [windows_file(pattern) for pattern in source.files]
             source.program = source.program.replace("python/bin/python3", "python/python")      # a Python of its own
-            if engine.key == "strata" and engine.size:
-                engine.size = "660 MB" if cuda() == "13" else "950 MB"
+            if sizes := {"strata": ("660 MB", "950 MB"), "strata-qwen4": ("770 MB", "1.3 GB")}.get(engine.key):
+                engine.size = sizes[cuda() != "13"]
             if not source.program.lower().endswith(".exe"):
                 source.program += ".exe"
         return kite, report

@@ -107,6 +107,7 @@ class Spread(World):
         self.assertEqual(answer["body"]["reasoning_effort"], "max")
 
     async def test_it_is_suggested_without_a_warning(self):
+        self.kite.pc = {"memory": {"total": 60 * GB, "free": 45 * GB, "ours": 0}, "disk": None}
         [one] = [self.kite._suggestion(one) for one in self.kite.kite.suggestions if one.name == "nemochonk"]
         self.assertEqual((one["best"], one["have"], one["sizes"][0]["over"]), (0, True, 0))
 
@@ -165,9 +166,31 @@ class Tabled(World):
 
     async def test_the_size_that_suits_the_pc_is_advised(self):
         one = next(one for one in self.kite.kite.suggestions if one.name == "qwen4")
-        for total, best in ((60, 0), (31, 1)):       # with the 16 GB of the card
-            self.kite.pc = {"memory": {"total": total * GB}, "disk": None}
-            self.assertEqual(self.kite._suggestion(one)["best"], best)
+        for total, free, best, level in ((60, 45, 0, "fits"), (31, 25, 1, "fits")):
+            self.kite.pc = {"memory": {"total": total * GB, "free": free * GB, "ours": 0}, "disk": None}
+            shown = self.kite._suggestion(one)
+            self.assertEqual((shown["best"], shown["sizes"][best]["fit"]["level"]), (best, level))
+
+    async def test_it_can_run_on_strata_too(self):
+        gguf(self.model().path.with_name("mmproj-BF16.gguf"), "clip")
+        await self.kite.scan()
+        engine, model = self.kite.engine_by_key("strata-qwen4"), self.model()
+        folder = self.paths.engines / f"strata-qwen4-{engine.source.tag}"
+        folder.mkdir()
+        (folder / "llama-server").write_text(ENGINE)
+        write_json(folder / "kite.json", {"version": engine.source.tag, "program": "llama-server", "kinds": [], "flags": []})
+        await self.kite.set(model, "engine", "Strata")
+        settings, labels, flags, need = self.kite.plan(model)
+        self.assertEqual((self.kite.engine_of(model).key, set(labels) >= {"context", "thinking", "engine"}, "experts" in labels), ("strata-qwen4", True, False))
+        line, read = engines.Running(1, model, engine, self.kite.build_of(engine), flags, labels, need).command()
+        self.assertEqual(line[3:], ["/more/2/start.py", f"/model/{model.files[0].name}", "/run/kite/e.sock", "32768", "/more/6/mmproj-BF16.gguf"])
+        self.assertEqual([place for _, place in read if place.startswith("/model/")], [f"/model/{file.name}" for file in model.files])      # its table too
+        self.assertTrue(self.kite._model(model)["pictures"])
+        real = addons.free_memory
+        self.addCleanup(setattr, addons, "free_memory", real)
+        addons.free_memory = lambda: 24 * GB             # of 17 GB of experts and 8 beside them
+        with self.assertRaisesRegex(Problem, "Strata needs 25.0 GB of normal memory for Qwen4 35B, and only 24.0 GB is free"):
+            await self.kite.ready(model, by_user=True)
 
 
 class Parts(unittest.TestCase):

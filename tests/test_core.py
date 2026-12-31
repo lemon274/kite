@@ -13,7 +13,7 @@ from world import SOURCE, gguf
 import hashlib
 import os
 
-from kite import addons, getting, http1, hub, memory, models
+from kite import addons, fits, getting, gguf as reader, http1, hub, memory, models
 from kite.common import Paths, Problem
 
 
@@ -230,6 +230,74 @@ class Fetching(unittest.TestCase):
         self.assertIn("Not enough room", caught.exception.text)
 
 
+def pc(card, free, total=0):
+    return fits.PC(card << 30, free << 30, (total or free + 10) << 30)
+
+
+class Fits(unittest.TestCase):
+    """What Kite says of a size before it is downloaded."""
+
+    def judge(self, size, this, experts=0, table=0, longest=1 << 20, each=25600):
+        meta = fits.facts_of("x", {"context_length": longest, **({"expert_count": experts, "expert_used_count": 8} if experts else {})})
+        return fits.judge(meta, int(size * (1 << 30)), int(table * (1 << 30)), this, lambda tokens: tokens * each)
+
+    def test_one_that_is_on_the_card_as_a_whole(self):
+        one = self.judge(9, pc(12, 30))
+        self.assertEqual((one["level"], one["text"], one["context"]), ("fits", "Fits on your card. Room for 64K of context.", 65536))
+        self.assertEqual(self.judge(9, pc(12, 30), longest=8192)["context"], 8192)       # it has no more itself
+        self.assertEqual(self.judge(9, pc(12, 30), longest=5000)["context"], 5000)
+        self.assertEqual((self.judge(11, pc(12, 30))["level"], self.judge(11, pc(12, 30))["context"]), ("tight", 16384))
+
+    def test_one_that_is_larger_than_the_card(self):
+        self.assertEqual((self.judge(14, pc(12, 30))["level"], self.judge(14, pc(12, 30))["context"]), ("slow", 0))
+        self.assertEqual(self.judge(60, pc(12, 30))["level"], "large")
+        one = self.judge(12, fits.PC(12 << 30, 30 << 30, 60 << 30, 16 << 30))        # others have 4 GB of the card
+        self.assertEqual((one["level"], one["context"]), ("tight", 32768))
+        self.assertIn("needs 13.4 GB of your card, and 12.0 GB is free now", one["more"])
+
+    def test_a_mixture_of_experts_needs_normal_memory(self):
+        for this, level, words in ((pc(12, 50), "fits", "about 28.0 GB of normal memory"), (pc(12, 30), "tight", "leaves 2.0 GB for everything else"),
+                                   (pc(12, 20, 60), "tight", "close other programs first"), (pc(12, 20, 30), "large", "this PC can spare 26.0 GB at most")):
+            one = self.judge(28.41 + 20, this, experts=256, table=20)
+            self.assertEqual(one["level"], level, one)
+            self.assertIn(words, one["more"])
+        self.assertIn("20.0 GB of the download is a word table. It stays on the disk", one["more"])
+
+    def test_it_says_nothing_when_it_knows_too_little(self):
+        self.assertIsNone(fits.judge({}, 5 << 30, 0, pc(12, 30), lambda tokens: 0))
+        self.assertIsNone(self.judge(9, pc(0, 30)))              # the card can't be seen
+
+    def test_the_largest_this_pc_is_good_for_does_fit(self):
+        for card, total in ((16, 60), (8, 31), (24, 125), (12, 15)):
+            most = fits.largest(fits.PC(0, 0, total << 30, card << 30))
+            idle = fits.PC(card - 1 << 30, total - 4 << 30, total << 30, card << 30)      # with the rest closed
+            self.assertEqual(self.judge(most["whole"]["bytes"] / (1 << 30), idle)["level"], "fits")
+            if most["experts"]:
+                self.assertGreater(most["experts"]["bytes"], most["whole"]["bytes"])
+                self.assertEqual(self.judge(most["experts"]["bytes"] / (1 << 30) - 0.01, idle, experts=256)["level"], "fits", (card, total))
+        self.assertIsNone(most["experts"])                       # too little normal memory for more than the card has
+        self.assertIsNone(fits.largest(fits.PC(0, 0, 60 << 30, 0)))
+
+    def test_which_is_best(self):
+        of = lambda *levels: [level and {"level": level} for level in levels]
+        self.assertEqual(fits.best(of("large", "fits", "fits"), [9, 5, 3]), 1)
+        self.assertEqual(fits.best(of("large", "tight", "slow"), [9, 5, 3]), 1)
+        self.assertEqual(fits.best(of("large", "slow", "slow"), [9, 5, 3]), 2)
+        self.assertIsNone(fits.best(of(None, None), [9, 5]))
+
+    def test_the_first_bytes_of_a_file_are_enough(self):
+        with tempfile.TemporaryDirectory() as place:
+            whole = gguf(Path(place) / "a.gguf", "x", context_length=4096, expert_count=8, **{"tokenizer.ggml.tokens": list(range(500))}).read_bytes()
+        self.assertEqual(reader.begin(io.BytesIO(whole[:400])), {"general.architecture": "x", "x.context_length": 4096, "x.expert_count": 8})
+        self.assertEqual(reader.begin(io.BytesIO(b"<html>")), {})
+
+    def test_what_is_suggested_says_enough_of_itself(self):
+        with tempfile.TemporaryDirectory() as folder:
+            kite, _ = addons.load(Paths(folder))
+        found = {one.name: [fit["level"] for fit in getting.advised(one, kite, pc(14, 50))[0]] for one in kite.suggestions}
+        self.assertEqual(found, {"dory-2.0": ["fits", "fits"], "glimmer-1.5": ["slow", "fits"], "nemochonk": ["fits", "fits"], "qwen4": ["fits", "fits"]})
+
+
 class Looking(unittest.TestCase):
     """What a link or a name leads to, with Hugging Face's answers made up."""
 
@@ -246,7 +314,7 @@ class Looking(unittest.TestCase):
         self.answers[f"/api/models/{name}?"] = {"id": name, "sha": "abc", "siblings": [{"rfilename": file, "size": size, "lfs": {"sha256": "1"}} for file, size in files]}
 
     def look(self, text):
-        return getting.look(text, self.kite.suggestions, 12 << 30)
+        return getting.look(text, self.kite, pc(12, 50))
 
     def test_a_link_to_a_model_in_another_form_finds_the_suggestion(self):
         one = next(one for one in self.kite.suggestions if one.name == "dory-2.0")
@@ -289,24 +357,25 @@ class Looking(unittest.TestCase):
         def header(request, timeout):
             asked.append(request.full_url)
             with tempfile.TemporaryDirectory() as place:
-                return io.BytesIO(gguf(Path(place) / "a.gguf", "qwen4exp", 1 << 20, table=1 << 19).read_bytes()[:1 << 18])
+                return io.BytesIO(gguf(Path(place) / "a.gguf", "qwen4exp", 1 << 20, table=1 << 19, context_length=1 << 20, expert_count=256, expert_used_count=8).read_bytes()[:1 << 18])
         hub.urllib.request.urlopen = header
         return folder, asked
 
     def test_a_suggestion_in_two_files_comes_whole(self):
         self.two_files()
-        found = getting.look("qwen4", self.kite.suggestions, 14 << 30, 76 << 30)
+        found = getting.look("qwen4", self.kite, pc(14, 50))
         self.assertEqual((found["best"], [(size["bytes"] >> 30, len(size["items"])) for size in found["sizes"]]), (0, [(51, 3), (31, 3)]))
-        self.assertEqual(getting.look("qwen4", self.kite.suggestions, 7 << 30, 39 << 30)["best"], 1)
+        self.assertEqual(getting.look("qwen4", self.kite, pc(7, 26))["best"], 1)
 
     def test_every_size_of_a_suggestion_can_be_seen(self):
         folder, asked = self.two_files()
-        found = getting.look(f"{folder}:all", self.kite.suggestions, 7 << 30, 39 << 30)
-        self.assertEqual(len(asked), 2)              # two of them share a table
+        found = getting.look(f"{folder}:all", self.kite, pc(7, 26))
+        self.assertEqual(len(asked), 3)              # what it is, and the tables: two of them share one
         self.assertEqual([size["title"] for size in found["sizes"]], ["UD-Q6_K_XL", "UD-Q4_K_XL", "UD-IQ4_XS"])
-        self.assertEqual((found["sizes"][found["best"]]["title"], found["missing"]), ("UD-Q4_K_XL", ""))      # 24 GB of it in memory, of 39
-        self.assertIn("More than this PC", found["sizes"][0]["note"])
-        [size] = getting.look(f"https://huggingface.co/{folder}/tree/main/UD-Q4_K_XL", self.kite.suggestions, 7 << 30, 39 << 30)["sizes"]
+        self.assertEqual((found["sizes"][found["best"]]["title"], found["missing"]), ("UD-IQ4_XS", ""))
+        self.assertEqual([size["fit"]["level"] for size in found["sizes"]], ["tight", "tight", "fits"])
+        self.assertIn("it has 256, and each word uses 8", found["mixture"])
+        [size] = getting.look(f"https://huggingface.co/{folder}/tree/main/UD-Q4_K_XL", self.kite, pc(7, 26))["sizes"]
         self.assertEqual(size["title"], "UD-Q4_K_XL")
 
     def test_something_like_a_suggestion_is_not_it(self):

@@ -3,6 +3,15 @@
 Each release has its part here, and what starts with a dash is also shown in
 Kite's Settings. The number is the one in `kite/__init__.py`.
 
+## 1.5
+
+- Each size of a model says whether it fits this PC: if it does, just does, runs slowly or is too large, and how much context there is room for.
+- The first screen says how large a model this PC is good for.
+- Models that are a mixture of experts say so.
+- Each size has its own Get it button, and the page goes to the sizes when you ask for them.
+- A click on Check for updates no longer moves the page.
+- Qwen4 can run on Strata, which writes and reads faster here. It has not been tried with a card on Windows yet.
+
 ## 1.4
 
 - Qwen4 35B is among the models Kite suggests, with a size for a card of 16 GB and one for a card of 8 GB. Kite advises the one that suits the PC.

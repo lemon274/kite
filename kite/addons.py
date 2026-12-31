@@ -48,6 +48,8 @@ class Engine:
     llama: bool = True        # takes llama.cpp's options
     instead: bool = False     # beside the usual one: only for models the user chooses it for
     spread: bool = False      # keeps a model's experts in normal memory by itself, and the busy ones on the card
+    beside: int = 6 << 30     # and what has to be free of normal memory besides them, so the PC goes on as usual
+    pictures: bool = False    # it can look at them, for one that isn't llama.cpp
     note: str = ""            # what choosing it brings
     size: str = ""            # of the download, said until it is here
 
@@ -100,7 +102,8 @@ class Suggestion:
     kind: str = ""
     stems: list = field(default_factory=list)
     spread: bool = False      # much larger than the card, with its experts in normal memory
-    needs: list = field(default_factory=list)  # for each size: the PC it is meant for has this much, of the card and normal memory together
+    facts: dict = field(default_factory=dict)  # what its file says of its kind, so Kite can tell whether it fits without asking the internet
+    tables: list = field(default_factory=list) # for each size: how much of it is a table that stays on the disk
 
 
 class Kite:
@@ -163,17 +166,17 @@ class Kite:
         functions("on_request", look=look)
         self.hooks.append(look)
 
-    def suggest(self, name, title, sizes, repo, by="", about="", extra=(), kind="", stems=(), spread=False, needs=()):
+    def suggest(self, name, title, sizes, repo, by="", about="", extra=(), kind="", stems=(), spread=False, facts=None, tables=()):
         """A model on the first screen. Each size: what to call it, its file, how many bytes, and a note.
-        Of a model in several files it is the first file, and the bytes of them all. With `needs`, a
-        number of bytes for each size, Kite advises the first one this PC is large enough for."""
+        Of a model in several files it is the first file, and the bytes of them all. With `facts`, some
+        of what its file says, Kite tells whether each size fits this PC, and advises the best that does."""
         sizes = [(str(size), str(file), int(count), text(note)) for size, file, count, note in sizes]
         if not sizes or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
             raise ValueError(f"{name}: it needs a repo, as in owner/name, and at least one size")
-        needs = [int(count) for count in needs]
-        if needs and len(needs) != len(sizes):
-            raise ValueError(f"{name}: needs has to have one number for each size")
-        self.suggestions.append(Suggestion(str(name), str(title), text(by), text(about), repo, sizes, texts(extra or ()), text(kind), texts(stems or ()), bool(spread), needs))
+        tables = [int(count) for count in tables] or [0] * len(sizes)
+        if len(tables) != len(sizes):
+            raise ValueError(f"{name}: tables has to have one number for each size")
+        self.suggestions.append(Suggestion(str(name), str(title), text(by), text(about), repo, sizes, texts(extra or ()), text(kind), texts(stems or ()), bool(spread), dict(facts or {}), tables))
 
     def neighbour(self, unit, title, free=None):
         """Another program that uses the card, and the command that makes it let go."""
