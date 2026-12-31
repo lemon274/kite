@@ -12,6 +12,8 @@ ColumnLayout {
     property string problem: ""
     readonly property var disk: kite.state.disk ?? null
     function fits(bytes: real): bool { return !disk || bytes <= disk.room; }
+    // Whether it fits this PC, as Kite reckoned it: how that sounds, and how it looks.
+    function tone(fit: var): color { return !fit ? Look.faint : fit.level === "fits" ? Look.good : fit.level === "large" ? Look.bad : Look.warn; }
     spacing: 20
 
     function look(text: string, then: var): void {
@@ -27,10 +29,13 @@ ColumnLayout {
             if (then)
                 return then(value);
             found = value;
-            all = false;
+            all = text.endsWith(":all");
             size = value.best ?? 0;
+            if (value.sizes)
+                settled.restart();
         });
     }
+    Timer { id: settled; interval: 30; onTriggered: win.reveal(result) }       // once it has its place on the page
     function get(from: var, size: int): void {
         busy = "get";
         kite.ask({ "do": "get", "repo": from.repo, "size": size, "file": from.sizes[size].file }, (value, error) => {
@@ -48,6 +53,20 @@ ColumnLayout {
     function start(): void { field.forceActiveFocus(); }
 
     Title { Layout.fillWidth: true; text: "What do you want to run?" }
+    Words {
+        // What this PC is good for, whatever is open now. Each size says by itself whether it fits at this moment.
+        readonly property var most: kite.state.largest ?? null
+        function upTo(one: var): string { return Math.round(one.bytes / 1073741824) + " GB, about " + one.scale + "B"; }
+        visible: !!most
+        Layout.fillWidth: true
+        Layout.topMargin: -12
+        wrapMode: Text.Wrap
+        color: Look.soft
+        figures: true
+        lineHeight: 1.15
+        text: !most ? "" : "Your " + (kite.state.card?.name || "card") + " can run models of up to " + upTo(most.whole) + "."
+            + (most.experts ? " With your " + Math.round((kite.state.memory?.total ?? 0) / 1073741824) + " GB of memory, a mixture of experts can be up to " + upTo(most.experts) + "." : "")
+    }
     Words { visible: !!page.disk; Layout.fillWidth: true; Layout.topMargin: -12; wrapMode: Text.Wrap; color: Look.soft; figures: true; text: page.disk ? "The disk has room for " + Say.size(page.disk.room) + " of models." : "" }
     Words { visible: page.problem !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; color: Look.warn; text: page.problem }
 
@@ -76,9 +95,19 @@ ColumnLayout {
                     Layout.topMargin: 2
                     wrapMode: Text.Wrap
                     font.pixelSize: 13
+                    color: Look.faint
+                    text: tile.one.have ? "On this PC." : tile.coming ? "On its way." : tile.first.title + (tile.first.quant ? " (" + tile.first.quant + ")" : "") + ", a download of " + tile.first.text + "."
+                }
+                Words {
+                    readonly property bool full: !page.fits(tile.first.bytes ?? 0)
+                    readonly property var fit: tile.first.fit ?? null
+                    visible: text !== "" && !tile.one.have && !tile.coming
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 13
                     lineHeight: 1.15
-                    color: (tile.first.over > 0 || !page.fits(tile.first.bytes ?? 0)) && !tile.one.have && !tile.coming ? Look.warn : Look.faint
-                    text: tile.one.have ? "On this PC." : tile.coming ? "On its way." : tile.first.title + (tile.first.quant ? " (" + tile.first.quant + "), " : ", ") + tile.first.text + ". " + (tile.first.note ? tile.first.note + ". " : "") + (!page.fits(tile.first.bytes ?? 0) ? "The disk has no room for it." : tile.first.over > 0 ? Say.size(tile.first.over) + " more than is free on the card now. That part runs from normal memory, so it writes slower." : tile.one.spread ? "" : "Fits on your card.")
+                    color: full || !fit && tile.first.over > 0 ? Look.warn : page.tone(fit)
+                    text: full ? "The disk has no room for it." : fit ? fit.text : tile.first.over > 0 ? Say.size(tile.first.over) + " more than is free on the card now. That part runs from normal memory, so it writes slower." : ""
                 }
                 Item { Layout.fillHeight: true }
                 Row {
@@ -118,11 +147,17 @@ ColumnLayout {
     Card {
         id: result
         visible: !!page.found?.sizes
-        title: visible ? page.found.title + ", by " + page.found.by : ""
         readonly property var sizes: page.found?.sizes ?? []
         readonly property bool oneRepo: sizes.every(one => one.from === sizes[0].from)
-        readonly property real pictures: Math.max(0, ...sizes.map(one => one.pictures ?? 0))
         spacing: 4
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: -8
+            Layout.rightMargin: -8
+            Words { Layout.fillWidth: true; wrapMode: Text.Wrap; text: page.found?.title ? page.found.title + ", by " + page.found.by : ""; font.pixelSize: 20; weight: 600; optical: 20 }
+            Btn { kind: "quiet"; mark: "close"; hint: "Close"; onClicked: page.found = null }
+        }
+        Words { visible: text !== ""; Layout.fillWidth: true; Layout.bottomMargin: 6; wrapMode: Text.Wrap; color: Look.soft; text: page.found?.mixture ?? "" }
         Words { visible: !!page.found?.missing; Layout.fillWidth: true; Layout.bottomMargin: 6; wrapMode: Text.Wrap; color: Look.warn; text: "There is no " + (page.found?.missing ?? "") + " of it. These are there:" }
         Repeater {
             model: result.sizes
@@ -132,6 +167,7 @@ ColumnLayout {
                 required property var modelData
                 required property int index
                 readonly property bool taken: index === page.size
+                readonly property var fit: modelData.fit ?? null
                 Layout.fillWidth: true
                 implicitHeight: texts.implicitHeight + 20
                 radius: Look.tight
@@ -153,19 +189,33 @@ ColumnLayout {
                     id: texts
                     x: 44
                     y: 10
-                    width: parent.width - 58
+                    width: getIt.x - x - 16
                     spacing: 3
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 10
                         Words { text: line.modelData.title; weight: 540 }
                         Code { visible: text !== "" && text !== line.modelData.title; text: line.modelData.quant ?? ""; font.pixelSize: 13; color: Look.soft }
-                        Words { Layout.fillWidth: true; text: line.modelData.bits_each > 0 ? line.modelData.bits_each + " bits a weight" : ""; font.pixelSize: 13; color: Look.faint; figures: true; elide: Text.ElideRight }
-                        Words { text: line.modelData.text; color: Look.soft; figures: true }
+                        Item { Layout.fillWidth: true }
+                        Words { text: line.modelData.text + " download"; color: Look.soft; figures: true }
                     }
-                    Words { Layout.fillWidth: true; visible: text !== ""; text: line.modelData.note; font.pixelSize: 13; color: Look.faint; wrapMode: Text.Wrap }
-                    Code { Layout.fillWidth: true; visible: !!line.modelData.from; text: (result.oneRepo ? "" : line.modelData.from + "/") + line.modelData.file.split("/").pop(); font.pixelSize: 12; color: Look.faint; wrapMode: Text.WrapAnywhere }
+                    Words { Layout.fillWidth: true; visible: text !== ""; text: line.fit?.text ?? line.modelData.note; color: page.tone(line.fit); wrapMode: Text.Wrap }
+                    // What more there is to know is only said of the one that is chosen.
+                    Words { Layout.fillWidth: true; visible: line.taken && text !== ""; text: line.fit ? [line.modelData.note ? line.modelData.note + "." : "", line.fit.more].filter(part => part).join(" ") : ""; font.pixelSize: 13; lineHeight: 1.15; color: Look.soft; wrapMode: Text.Wrap }
+                    Code { Layout.fillWidth: true; visible: line.taken && !!line.modelData.from; text: (result.oneRepo ? "" : line.modelData.from + "/") + line.modelData.file.split("/").pop() + (line.modelData.bits_each > 0 ? ", " + line.modelData.bits_each + " bits a weight" : ""); font.pixelSize: 12; color: Look.faint; wrapMode: Text.WrapAnywhere }
                     Words { Layout.fillWidth: true; visible: !page.fits(line.modelData.all ?? 0); text: "The disk has no room for it."; font.pixelSize: 13; color: Look.warn; wrapMode: Text.Wrap }
+                }
+                // Its own button, so nobody has to go past twenty others for it. Its place is always kept.
+                Btn {
+                    id: getIt
+                    readonly property bool offered: line.taken || over.hovered || activeFocus
+                    x: parent.width - width - 12
+                    y: Math.max(8, Math.min(12, (parent.height - height) / 2))
+                    kind: line.taken ? "strong" : "plain"
+                    text: "Get it"
+                    enabled: offered && !page.busy
+                    opacity: !offered ? 0 : enabled ? 1 : 0.45
+                    onClicked: page.get(page.found, line.index)
                 }
                 Ring { inset: 0; visible: line.activeFocus }
                 HoverHandler { id: over; cursorShape: Qt.PointingHandCursor }
@@ -197,15 +247,8 @@ ColumnLayout {
             font.pixelSize: 13
             lineHeight: 1.15
             color: Look.faint
-            text: [result.sizes.some(one => one.bits_each > 0) ? "Models are mostly made with 16 bits a weight. Fewer make the file smaller and quicker, and the answers weaker." : "",
-                result.pictures > 0 ? "The part for pictures, " + Say.size(result.pictures) + ", is counted in." : ""].filter(part => part).join(" ")
+            text: result.sizes.some(one => one.fit?.context > 0) ? "Context is how much of a chat or a text it can keep in mind. 32K is about 50 pages." : ""
         }
         Words { visible: !!page.found?.engine; Layout.fillWidth: true; Layout.topMargin: 8; wrapMode: Text.Wrap; font.pixelSize: 13; color: Look.soft; text: page.found?.engine ?? "" }
-        Row {
-            Layout.topMargin: 10
-            spacing: 8
-            Btn { kind: "strong"; text: "Get it"; enabled: !page.busy; onClicked: page.get(page.found, page.size) }
-            Btn { text: "Cancel"; onClicked: page.found = null }
-        }
     }
 }

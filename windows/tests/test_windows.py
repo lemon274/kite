@@ -44,7 +44,7 @@ class Pieces(unittest.TestCase):
     def test_kites_own_addons(self):
         kite, report = addons.load(Paths())
         self.assertEqual([row["error"] for row in report], [""] * len(report))
-        self.assertEqual({one.key: one.source.program for one in kite.engines}, {"dory": "llama-server.exe", "llama": "llama-server.exe", "strata": "python/python.exe"})
+        self.assertEqual({one.key: one.source.program for one in kite.engines}, {"dory": "llama-server.exe", "llama": "llama-server.exe", "strata": "python/python.exe", "strata-qwen4": "python/python.exe"})
         self.assertGreater(addons.free_memory(), 1 << 28)
 
     def test_when_a_file_changed(self):

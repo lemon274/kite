@@ -25,7 +25,7 @@ kite network on          let other devices use Kite; off stops it
 kite network key         have them give a key, or a new one; no-key stops that
 kite status              what is going on (--json for everything)
 kite reload              read the add-ons again
-kite update              look for a newer llama.cpp and get it, and for a newer Kite;
+kite update              update llama.cpp, and check for a newer Kite;
                          with --kite, get that Kite and install it
 kite serve               run Kite without its window, until Ctrl+C
 
@@ -114,7 +114,7 @@ def show_getting(line, id_, file):
 def newer_kite(line):
     news = line.ask(do="newer_kite")
     if not news["version"]:
-        return print(f"Kite {news['now']} is the newest.")
+        return print(f"Kite {news['now']} is up to date.")
     print(f"Installing Kite {news['version']}. This takes the models off the card, and an open window opens again by itself.", flush=True)
     try:
         line.ask(do="update_kite")
@@ -221,9 +221,14 @@ def main(arguments):
         wanted = next((word.partition("=")[2] for word in rest if word.startswith("--size=")), "")
         index = next((i for i, size in enumerate(found["sizes"]) if wanted.lower() in (str(i + 1), size["title"].lower(), (size["quant"] or "").lower())), None) if wanted else found["best"]
         missing = wanted if index is None else "" if wanted else found["missing"]
+        if found["mixture"]:
+            print(found["mixture"])
         for i, size in enumerate(found["sizes"]):
+            fit = size["fit"]
             if size["main"] or i == index or missing or "--all" in rest:
-                print(f"{'▸' if i == index and not missing else ' '} {i + 1}. {size['title']}{', ' + size['quant'] if size['quant'] and size['quant'] != size['title'] else ''}, {size['text']}. {size['note']}")
+                print(f"{'▸' if i == index and not missing else ' '} {i + 1}. {size['title']}{', ' + size['quant'] if size['quant'] and size['quant'] != size['title'] else ''}, {size['text']}. {fit['text'] if fit else size['note']}")
+                if fit and i == index and fit["more"]:
+                    print(f"      {fit['more']}")
                 print(f"      {str(size['bits_each']) + ' bits a weight, ' if size['bits_each'] else ''}{size['from']}/{size['file'].rsplit('/', 1)[-1]}")
         if missing:
             raise SystemExit(f"There is no {missing} of this model. Choose one of these with --size=NUMBER.")
@@ -277,6 +282,6 @@ def main(arguments):
             line.ask(do="update")
             print("Done. It is used from the next load on.")
         else:
-            print(f"llama.cpp {found['now']} is the newest.")
+            print(f"llama.cpp {found['now']} is up to date.")
         news = line.ask(do="newer_kite")
-        print(f"There is Kite {news['version']}: {news['link']}\nTo install it: kite update --kite" if news["version"] else f"Kite {news['now']} is the newest too.")
+        print(f"Kite {news['version']} is out: {news['link']}\nTo install it: kite update --kite" if news["version"] else f"Kite {news['now']} is up to date too.")

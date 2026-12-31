@@ -27,11 +27,12 @@ def setup(kite):
     # Ten of its forty layers look back over the chat, each with a small index; the others keep one short summary.
     kite.memory(KINDS, lambda model, chosen, tokens: tokens * 10 * (1024 + 256) * 2 + (64 << 20))
 
-    kite.suggest("qwen4", "Qwen4 35B", by="Alibaba", kind="qwen4exp", spread=True, about="Clever and quick, good with tools and code, and it can look at pictures. 35B",
+    kite.suggest("qwen4", "Qwen4 35B", by="Alibaba", kind="qwen4exp", spread=True, about="Clever and quick, good with tools and code, and it can look at pictures. A 35B mixture of experts",
                  repo=REPO, extra=["mmproj-BF16.gguf"],
-                 sizes=[("For 16 GB of card and 64 GB of memory", f"{REPO}/UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf", 30450999392 + 21760487616, "Practically the original. 20 GB of it stays on the disk"),
-                        ("For 8 GB of card and 32 GB of memory", f"{REPO}/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", 20516282464 + 11520258240, "Very close to the original. 11 GB of it stays on the disk")],
-                 needs=[52 << 30, 0])
+                 sizes=[("Best answers", f"{REPO}/UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf", 30450999392 + 21760487616, "Practically the original"),
+                        ("Lighter", f"{REPO}/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", 20516282464 + 11520258240, "Very close to the original. The one for a card of 8 GB and 32 GB of normal memory")],
+                 tables=[21760487616, 11520258240],
+                 facts={"context_length": 1 << 20, "expert_count": 256, "expert_used_count": 8})
 
 
 def think(level, request):

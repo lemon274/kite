@@ -33,7 +33,8 @@ def setup(kite):
     kite.suggest("dory-2.0", "Dory 2.0", by="NVIDIA", kind="dory2", about="Small and quick, and thinks in loops. 4B",
                  repo="nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF", stems=["nemotron-labs-dory2.0-4b", "nvidia-nemotron-labs-dory2.0-4b"],
                  sizes=[("Best answers", "NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16.gguf", 8243634912, "NVIDIA's own file"),
-                        ("Faster", "netprojects/Nemotron-Labs-Dory2.0-4B-GGUF/Nemotron-Labs-Dory2.0-4B-Q8_0.gguf", 4386247616, "Half the size, nearly the same answers")])
+                        ("Faster", "netprojects/Nemotron-Labs-Dory2.0-4B-GGUF/Nemotron-Labs-Dory2.0-4B-Q8_0.gguf", 4386247616, "Half the size, nearly the same answers")],
+                 facts={"context_length": 1 << 18})
 
 
 def think(how, request):

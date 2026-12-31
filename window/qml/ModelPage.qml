@@ -40,7 +40,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Look.soft
-                text: [page.model.scale, page.model.maker ? "by " + page.model.maker : "", page.model.text, page.model.size, page.seesPictures ? "can look at pictures" : ""].filter(part => part).join(", ")
+                text: [page.model.scale, page.model.maker ? "by " + page.model.maker : "", page.model.text, page.model.size, page.model.mixture ? "a mixture of experts" : "", page.seesPictures ? "can look at pictures" : ""].filter(part => part).join(", ")
             }
             RowLayout {
                 Layout.fillWidth: true
