@@ -217,6 +217,24 @@ class Agnes(World):
         self.assertEqual([[one.key for one in self.kite.engines_for(model)] for model in (self.model(), self.kite.model("qwen4"))], [["llama"], ["llama", "strata-qwen4"]])
 
 
+class Inkling(World):
+    models = ("inkling",)
+
+    async def test_it_starts_with_its_makers_values(self):
+        model = self.kite.model("inkling-2")
+        flags = self.kite.plan(model)[2]
+        self.assertEqual(model.title, "Inkling 2 Mini")
+        self.assertEqual({name: flags.get(name) for name in ("--moe-cache-fit", "--temp", "--top-p", "--top-k", "--min-p")},
+                         {"--moe-cache-fit": True, "--temp": 1.0, "--top-p": 1.0, "--top-k": 0, "--min-p": 0})
+
+    async def test_how_long_it_thinks(self):
+        for name, said, meant in (("inkling-2", {}, "high"), ("inkling-2@shortest", {}, "none"), ("inkling-2", {"reasoning_effort": "max"}, "xhigh"), ("inkling-2", {"reasoning_effort": "off"}, "none"),
+                                  ("inkling-2", {"reasoning_effort": "nonsense"}, "high"), ("inkling-2", {"chat_template_kwargs": {"enable_thinking": False}}, "none"),
+                                  ("inkling-2@shortest", {"chat_template_kwargs": {"enable_thinking": True}}, "high")):
+            _, answer = await self.chat(name, **said)
+            self.assertEqual(answer["body"]["chat_template_kwargs"], {"reasoning_effort": meant}, (name, said))
+
+
 class Parts(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "Windows has another list")
     def test_what_an_engine_started_from_a_second_thread_is_its_own(self):

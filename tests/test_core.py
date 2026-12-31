@@ -295,7 +295,7 @@ class Fits(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             kite, _ = addons.load(Paths(folder))
         found = {one.name: [fit["level"] for fit in getting.advised(one, kite, pc(14, 50))[0]] for one in kite.suggestions}
-        self.assertEqual(found, {"dory-2.0": ["fits", "fits"], "glimmer-1.5": ["slow", "fits"], "nemochonk": ["fits", "fits"], "qwen4": ["fits", "fits"], "agnes-3.1": ["fits", "fits"]})
+        self.assertEqual(found, {"dory-2.0": ["fits", "fits"], "glimmer-1.5": ["slow", "fits"], "nemochonk": ["fits", "fits"], "qwen4": ["fits", "fits"], "agnes-3.1": ["fits", "fits"], "inkling-2": ["fits", "fits"]})
 
 
 class Looking(unittest.TestCase):

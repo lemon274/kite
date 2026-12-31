@@ -159,11 +159,12 @@ class World(unittest.IsolatedAsyncioTestCase):
                                for i, size, experts, table in ((1, 20, 17 * GB, 0), (2, 12, 0, 11 * GB))],
             "agnes": lambda: gguf(self.paths.models / "Preyazz/Agnes-3.1-Flash-GGUF/Agnes-3.1-Flash-IQ3_M.gguf", "qwen4exp", 30 * GB, table=11 * GB, nextn_predict_layers=1, expert_count=256,
                                   **{**usual, "block_count": 49, "general.name": "Agnes-3.1-Flash", "tokenizer.chat_template": "{% if enable_thinking %}"}),
+            "inkling": lambda: gguf(self.paths.models / "unsloth/Inkling-2-Mini-GGUF/Inkling-2-Mini-UD-Q4_K_XL.gguf", "inkling2_loop", 17 * GB, experts=15 * GB, **usual, expert_count=128, expert_used_count=8),
             "broken": lambda: gguf(self.paths.models / "someone/Broken-9B-GGUF/Broken-9B-Q4_K_M.gguf", "zzz", 2 * GB, **usual),
         }
         for name in self.models:
             makes[name]()
-        for key, version, kinds in (("llama", "b13712", ["llama", "muse-glimmer", "nemochonk", "qwen4exp"]), ("dory", "c7a2009584", ["dory2"])):
+        for key, version, kinds in (("llama", "b13712", ["llama", "muse-glimmer", "nemochonk", "qwen4exp", "inkling2_loop"]), ("dory", "c7a2009584", ["dory2"])):
             folder = self.paths.engines / f"{key}-{version}"
             folder.mkdir()
             (folder / "llama-server").write_text(ENGINE)
