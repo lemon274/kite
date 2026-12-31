@@ -163,8 +163,10 @@ also needs `cuda`, `cmake`, `git` and `gcc`. Everything goes to `~/.local`:
 | `~/.local/share/kite` | models and engines |
 | `~/.config/kite` | settings and your own add-ons |
 
-To update, `git pull` and run it again; Settings can look whether there is a newer
-Kite. The window follows the desktop's light or dark look, or the one you choose there.
+To update, press **Look for a newer one** and then **Update** in Settings, or type
+`kite update --kite`. Kite gets the newest release from GitHub, checks it, installs
+it the same way, and opens again. If the new one doesn't start, the one before comes
+back. After a `git pull` you can also run `bin/install` yourself. The window follows the desktop's light or dark look, or the one you choose there.
 
 `bin/install --remove` takes it away again and leaves models and settings alone.
 

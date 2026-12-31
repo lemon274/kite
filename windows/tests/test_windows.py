@@ -7,6 +7,7 @@ import os
 import socket
 import subprocess
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -114,6 +115,22 @@ class Pieces(unittest.TestCase):
         self.assertIsNone(one.poll())
         job.close()
         self.assertIsNotNone(one.wait(10))
+
+    def test_an_installer_outlives_the_service(self):
+        code = "import subprocess, sys, time; print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], creationflags=int(sys.argv[1])).pid, flush=True); time.sleep(30)"
+        for flags, stays in ((subprocess.CREATE_BREAKAWAY_FROM_JOB, True), (0, False)):
+            job = api.Job(leave=True)
+            one = subprocess.Popen([python(), "-c", "import sys; sys.stdin.readline(); " + code, str(flags)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            job.add(one.pid)
+            one.stdin.write("\n")
+            one.stdin.flush()
+            child = int(one.stdout.readline())
+            job.close()
+            one.wait(10)
+            time.sleep(0.5)
+            self.assertEqual(bool(api.path_of(child)), stays)
+            if stays:
+                os.kill(child, 9)
 
     def test_who_asks(self):
         with socket.create_server(("127.0.0.1", 0)) as server:

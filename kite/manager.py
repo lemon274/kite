@@ -10,10 +10,11 @@ import secrets
 import shutil
 import socket
 import subprocess
+import threading
 import time
 from pathlib import Path
 
-from . import HOME, PORT, VERSION, addons, engines, getting, hub, memory, network, sandbox
+from . import PORT, VERSION, addons, engines, getting, hub, memory, network, sandbox, update
 from .addons import Git, Release
 from .card import Card, program
 from .common import Paths, Problem, gb, read_json, told, where, write_json
@@ -57,6 +58,7 @@ class Manager:
         self.reading, self.reads = None, asyncio.Lock()
         self.used, self.needs = {}, {}     # model -> the time of its last request; what each choice was reckoned to need
         self.pc, self.kite_newer = {"memory": None, "disk": None}, None
+        self.build, self.stop_update = update.build(), threading.Event()
         self.stays = True          # or it ends with the terminal that asks, as no window is open
 
     # -------------------------------------------------------------- starting
@@ -71,6 +73,13 @@ class Manager:
         await self.card.look()
         self.spawn(self._keep_port())
         self.desk.resume_all()
+        if found := update.outcome(self.paths):
+            wanted, here = found
+            if here:
+                self.kite_newer = {"version": "", "now": VERSION, "fresh": True}
+            else:
+                self.troubles["update"] = {"title": f"Kite {wanted} couldn't be installed", "text": f"This is still Kite {VERSION}. You can try again in Settings.", "detail": update.last_words(self.paths), "actions": []}
+        self.loop.call_later(60, lambda: (self.kite_newer or {}).get("step") or update.clear(self.paths))     # not at once: the installer may still be at work in there
 
     def spawn(self, work):
         """Something to do on the side. Python forgets a task that nobody holds on to."""
@@ -80,6 +89,7 @@ class Manager:
 
     async def stop(self):
         self.ending = True
+        self.stop_update.set()
         for entry in [entry for entry in self.removed.values() if "gone" not in entry]:     # nobody can undo it any more
             if entry["timer"]:
                 entry["timer"].cancel()
@@ -917,23 +927,40 @@ class Manager:
         return self.newer
 
     async def look_for_newer_kite(self):
-        """What GitHub has that this copy doesn't. Only looks: installing it stays with the user."""
-        here = hub.built_from()
-        if not here:
-            raise Problem("This copy of Kite doesn't say which version it is, so it can't be compared. Install it again from GitHub.")
-        try:
-            found = await asyncio.to_thread(hub.get_json, f"https://api.github.com/repos/{HOME}/compare/{here}...main")
-        except Problem as problem:
-            if problem.status == 404:
-                raise Problem("This copy of Kite has changes that aren't on GitHub, so it can't be compared.") from None
-            raise
-        news = [commit["commit"]["message"].split("\n")[0] for commit in found.get("commits", [])]
-        self.kite_newer = {"count": int(found.get("ahead_by", 0)), "news": news[::-1][:5], "link": f"https://github.com/{HOME}/compare/{here}...main"}
-        self.changed()
+        """A newer release of Kite itself."""
+        if not (self.kite_newer or {}).get("step"):
+            self.kite_newer = await asyncio.to_thread(update.look)
+            self.changed()
         return self.kite_newer
 
+    async def get_newer_kite(self):
+        """Gets it and installs it, which ends this service. The window opens again by itself."""
+        newer = self.kite_newer
+        if not newer or not newer["version"]:
+            newer = await self.look_for_newer_kite()
+        if not newer["version"] or newer["step"]:
+            return newer
+
+        def tell(_, done):
+            newer["done"] = done
+            self.changed_from_thread()
+
+        newer["step"], self.stop_update = "getting", threading.Event()
+        self.troubles.pop("update", None)
+        try:
+            new = await asyncio.to_thread(update.get, self.paths, newer, self.stop_update, tell)
+            newer["step"] = "installing"
+            self.changed()
+            await update.install(self.paths, new)
+        except BaseException as error:
+            newer["step"], newer["done"] = "", 0
+            if isinstance(error, Problem) and error.detail:
+                self.troubles["update"] = {"title": f"Kite {newer['version']} couldn't be installed", "text": error.text, "detail": error.detail, "actions": []}
+            self.changed()
+            raise
+        return newer
+
     async def get_newer(self):
-        import threading
         newer = self.newer
         if not newer or not newer["version"]:
             newer = await self.look_for_newer()
@@ -1069,7 +1096,7 @@ class Manager:
     def state(self):
         models = [self._model(model) for model in self.models()]     # first, since this finds mistakes in add-ons
         return {
-            "version": VERSION, "address": f"http://127.0.0.1:{self.port}/v1", "port": self.port, "open": self.door_state == "open", "stays": self.stays, "network": self._network(),
+            "version": VERSION, "build": self.build, "address": f"http://127.0.0.1:{self.port}/v1", "port": self.port, "open": self.door_state == "open", "stays": self.stays, "network": self._network(),
             "card": {"name": self.card.name.replace("NVIDIA ", "").replace("GeForce ", ""), "total": self.card.total, "free": self.card.free, "ours": self._ours(),
                      "others": [{"name": name, "used": used} for name, used in self._others()]},
             **self.pc,

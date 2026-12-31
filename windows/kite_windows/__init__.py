@@ -27,7 +27,7 @@ def put_in_place():
     _without_consoles()
     asyncio.open_unix_connection = connect
 
-    from kite import addons, card, control, engines, manager, memory, network, sandbox
+    from kite import addons, card, control, engines, manager, memory, network, sandbox, update
     from . import api, engine, firewall, graphics, service
     sandbox.wrap, sandbox.works, sandbox.nice, sandbox.limits = engine.wrap, lambda: "", lambda command: command, lambda: {"no_dumps": True, "no_swap": True}
     engines.Running, engines.tarfile, engines._build, engines._download = engine.Running, engine.Zips, engine.build, engine.with_runtime(engines._download)
@@ -35,6 +35,7 @@ def put_in_place():
     addons.load, addons.free_memory = engine.for_windows(addons.load), api.free_memory
     memory.all_of_it, memory.held = api.all_memory, api.held_memory
     network.opening = firewall.opening
+    update.KIND, update.install = "zip", service.install
     card.program = manager.program = graphics.program
     card.Card = manager.Card = graphics.Card
     manager.socket = service.Sockets

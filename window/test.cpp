@@ -353,6 +353,20 @@ private slots:
         QVERIFY2(right > 0 && right <= edge, qPrintable(QString("%1 %2").arg(right).arg(edge)));
     }
 
+    void kiteUpdatesItself() {
+        open("settings", 1080, 1800);
+        window->setProperty("open", "settings");
+        QTest::qWait(30);
+        QVERIFY(says("1.2 is newer: Something is better. Something else is new. Updating closes Kite for a moment and takes the models off the card."));
+        click("Update");
+        QCOMPARE(kite->asked.last()["do"].toString(), "update_kite");
+        QVariantMap next = state("settings"), newer = next["kite_newer"].toMap();
+        newer["step"] = "installing";
+        next["kite_newer"] = newer;
+        kite->show(next);
+        QVERIFY(says("Installing 1.2. That can take a minute, and then Kite opens again by itself."));
+    }
+
     void theKeyIsForOtherDevices() {
         open("settings", 1080, 1800);
         const QString key = state("settings")["network"].toMap()["key"].toString();

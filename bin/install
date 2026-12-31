@@ -32,7 +32,8 @@ cp "$here/bin/kite" "$here/build/kite-window" "$to.new/bin/"
 # Which commit this is, for looking for a newer Kite. A ZIP from GitHub says it already.
 if [ -e "$here/.git" ] && commit=$(git -C "$here" rev-parse HEAD 2>/dev/null); then echo "$commit" > "$to.new/share/commit"; fi
 find "$to.new" -name __pycache__ -prune -exec rm -rf {} +
-rm -rf "$to"
+rm -rf "$to.old"
+if [ -e "$to" ]; then mv "$to" "$to.old"; fi
 mv "$to.new" "$to"
 ln -sfn "$to/bin/kite" "$HOME/.local/bin/kite"
 sed "s|^Exec=kite|Exec=$HOME/.local/bin/kite|" "$here/share/kite.desktop" > "$apps/kite.desktop"
@@ -45,15 +46,25 @@ gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 systemctl --user daemon-reload
 systemctl --user reset-failed kite.service 2>/dev/null || true
 systemctl --user restart kite.service        # not stop: a window that is open asks for it at once. It ends when nobody uses it
-for _ in $(seq 60); do
+until=$((SECONDS + 25))
+while [ $SECONDS -lt $until ]; do
   # The service's own process must answer, not something left from before.
   if "$to/bin/kite" list >/dev/null 2>&1 && systemctl --user is-active --quiet kite.service; then
     echo "Kite is installed. Open it from the app launcher, or type: kite"
-    if pgrep -x -u "$(id -u)" kite-window >/dev/null; then echo "Its window is still the old one. Close it and open it again."; fi
+    rm -rf "$to.old"
     exit
   fi
   sleep 0.3
 done
 echo "Kite is installed, but its service doesn't start. The reason:" >&2
 timeout 5 "$to/bin/kite" serve 2>&1 | tail -3 >&2 || true
+if [ -e "$to.old/bin/kite" ]; then
+  rm -rf "$to"
+  mv "$to.old" "$to"
+  cp "$to/share/kite.service" "$units/kite.service"
+  systemctl --user daemon-reload
+  systemctl --user reset-failed kite.service 2>/dev/null || true
+  systemctl --user restart kite.service
+  echo "The Kite from before is back." >&2
+fi
 exit 1

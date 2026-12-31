@@ -27,6 +27,7 @@
 #include <QStyleHints>
 #include <QTimer>
 #include <sys/resource.h>
+#include <unistd.h>
 
 namespace {
 
@@ -115,6 +116,9 @@ public:
         m_line.abort();
     }
 
+    // Kite was installed anew under this window, so it makes way for the new one.
+    bool makesWay() const { return m_makesWay; }
+
     QVariantMap state() const { return m_state; }
     bool ready() const { return !m_state.isEmpty(); }
     QString accent() const { return m_accent; }
@@ -173,6 +177,13 @@ private:
             const QJsonObject line = QJsonDocument::fromJson(m_line.readLine()).object();
             if (line.contains("state")) {
                 m_state = line["state"].toObject().toVariantMap();
+                const QString build = m_state["build"].toString();
+                if (!m_build.isEmpty() && build != m_build && !qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT")) {
+                    m_makesWay = true;
+                    QCoreApplication::quit();
+                    return;
+                }
+                m_build = build;
                 emit stateChanged();
             } else if (auto then = m_waiting.find(line["reply"].toInt()); then != m_waiting.end()) {
                 const QJSValue function = *then;
@@ -227,7 +238,8 @@ private:
     QFileSystemWatcher m_themes;
     QVariantMap m_state;
     QHash<int, QJSValue> m_waiting;
-    QString m_accent, m_shade;
+    QString m_accent, m_shade, m_build;
+    bool m_makesWay = false;
     int m_count = 0, m_size = 100, m_tries = 0;
 };
 
@@ -293,6 +305,7 @@ int main(int argc, char *argv[]) {
     }
     drawWithoutCard();
     QGuiApplication app(argc, argv);
+    const QByteArray program = QFile::encodeName(app.applicationFilePath()); // now, as a newer Kite may take its place
     app.setApplicationName("kite");
     app.setApplicationDisplayName("Kite");
     app.setDesktopFileName("kite");
@@ -325,6 +338,12 @@ int main(int argc, char *argv[]) {
     takePicture(app, window);
     const int code = app.exec();
     kite.close();
+    if (kite.makesWay()) {
+        server.close();
+        for (const QString &name : std::as_const(ownSettings))
+            qunsetenv(name.toLocal8Bit().constData());
+        execl(program.constData(), program.constData(), static_cast<char *>(nullptr));
+    }
     return code;
 }
 

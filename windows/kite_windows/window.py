@@ -105,6 +105,8 @@ class Kite(QObject):
             if "state" in line:
                 self._state = line["state"]
                 self.stateChanged.emit()
+                if (self._state.get("kite_newer") or {}).get("step") == "installing":     # Windows can't replace what is open
+                    QTimer.singleShot(1500, QGuiApplication.quit)
             elif then := self.waiting.pop(line.get("reply"), None):
                 engine = qjsEngine(self)
                 then.call([engine.toScriptValue(line.get("value")), QJSValue(line.get("error", "")), QJSValue(line.get("detail", ""))])

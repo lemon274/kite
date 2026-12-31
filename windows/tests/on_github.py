@@ -5,9 +5,12 @@ real: installs Kite as a user would, gets a small model, chats, and removes it a
 dory: builds Dory's engine with Microsoft's compiler and NVIDIA's toolkit."""
 
 import asyncio
+import functools
 import hashlib
+import http.server
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -177,6 +180,17 @@ def real():
     true(wait(lambda: quiet(lambda: ask(base + "/models"))), "and the service comes back")
     run(TO / "python/python.exe", "-B", "-X", "utf8", "-c", "from kite_windows import put_in_place, api, service; import time; api.notify('Kite', 'A test', service.ICON); time.sleep(2); print(len(api.card_memory()), 'programs on a card')")
 
+    step("An update from inside Kite")
+    closed()
+    releases()
+    opened()
+    kite("load", name)
+    kite("update", "--kite")
+    true(wait(lambda: "Kite 9.9" in kite("--version", right=False), 240), "the new one is in its place")
+    true(wait(lambda: quiet(lambda: ask(base + "/models")), 60) and programs(" open"), "and its window opened again by itself")
+    true("couldn't be installed" not in kite("status"), "without a complaint")
+    true(wait(lambda: not programs("Install Kite.cmd"), 40), "and the installer has gone")
+
     step("Bringing it up to date, and removing it")
     kite("load", name)
     closed()
@@ -188,6 +202,22 @@ def real():
     true(wait(lambda: not TO.exists()), "its folder is gone")
     true(not programs("kite_windows") and not programs("llama-server.exe") and not menu.exists(), "and so is all that ran")
     true(list((Path(os.environ["LOCALAPPDATA"]) / "Kite/models").rglob("*.gguf")), "the model stays")
+
+
+def releases():
+    """A GitHub with a Kite 9.9, which is this one with another number."""
+    web = Path("D:/web")
+    inside = web / "kite-9.9"
+    shutil.copytree(SOURCE, inside, ignore=shutil.ignore_patterns(".git", "__pycache__", "build"))
+    says = inside / "kite/__init__.py"
+    says.write_text(re.sub(r'(?m)^VERSION = .*$', 'VERSION = "9.9"', says.read_text(encoding="utf-8")), encoding="utf-8")
+    file = Path(shutil.make_archive(str(inside), "zip", web, inside.name))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=web))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    here = f"http://127.0.0.1:{server.server_port}/"
+    (web / "latest").write_text(json.dumps({"tag_name": "v9.9", "body": "- Made up.", "assets": [
+        {"name": file.name, "size": file.stat().st_size, "digest": "sha256:" + hashlib.sha256(file.read_bytes()).hexdigest(), "browser_download_url": here + file.name}]}))
+    os.environ["KITE_RELEASES"] = here + "latest"
 
 
 def quiet(function):
