@@ -113,7 +113,6 @@ T.ApplicationWindow {
     Shortcut { sequence: "Up"; enabled: !win.typing; onActivated: win.step(-1) }
     Shortcut { sequence: "Down"; enabled: !win.typing; onActivated: win.step(1) }
     Shortcut { sequence: "N"; enabled: !win.typing; onActivated: { win.open = "add"; pageLoader.item.start(); } }
-    Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: win.close() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
     Shortcut { sequences: ["Ctrl++", "Ctrl+="]; onActivated: kite.larger(1) }
     Shortcut { sequence: "Ctrl+-"; onActivated: kite.larger(-1) }

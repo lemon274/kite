@@ -3,6 +3,14 @@
 Each release has its part here, and what starts with a dash is also shown in
 Kite's Settings. The number is the one in `kite/__init__.py`.
 
+## 1.7
+
+- Kite's own window hardly needs the processor any more while a model loads or writes. On a fast screen it took up to two cores.
+- Q alone no longer closes Kite, which took the models off the card. Ctrl+Q still does.
+- The writing speed comes from a reply that is long enough to tell, and a very short wait is said in milliseconds.
+- A model's page says when a request failed and why, such as a chat that is too long for the context, and how much of the context the last chat filled.
+- Apps can see each model's context, and whether it looks at pictures, in the list of models. pi on another PC uses that.
+
 ## 1.6
 
 - Temperature, Top P, Top K, Min P and the penalties can be set for each model, under Advanced. They count from the next message.

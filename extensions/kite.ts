@@ -65,12 +65,14 @@ function entry(id: string, name: string, context = 32768, thinking?: string[], p
 
 async function find(signal?: AbortSignal) {
 	if (elsewhere) {
-		// Only the names are told over the network.
 		const answer = await fetch(`${elsewhere}/models`, { signal: signal ?? AbortSignal.timeout(5000), headers: { Authorization: `Bearer ${key}` } });
 		if (answer.status === 401) throw new Error(`The Kite at ${elsewhere} asks for its key. Set KITE_KEY to the one in its settings.`);
 		if (!answer.ok) return undefined;
-		const { data } = (await answer.json()) as { data: { id: string }[] };
-		return data.filter(({ id }) => !id.includes("@")).map(({ id }) => entry(id, id));
+		// A Kite before 1.7 tells only the names.
+		const { data } = (await answer.json()) as { data: { id: string; name?: string; context_length?: number; thinking?: string[]; architecture?: { input_modalities?: string[] } }[] };
+		return data
+			.filter(({ id }) => !id.includes("@"))
+			.map((one) => entry(one.id, one.name || one.id, one.context_length, one.thinking?.length ? one.thinking : undefined, one.architecture?.input_modalities?.includes("image")));
 	}
 	const state = await ask(signal);
 	closed = state?.stays === false;

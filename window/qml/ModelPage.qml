@@ -11,6 +11,8 @@ ColumnLayout {
     readonly property bool there: ["ready", "writing", "measuring"].includes(how)
     readonly property var last: model.last ?? null
     readonly property real live: model.live ?? 0
+    readonly property bool told: !!last && (last.long || !model.measured)      // its speed says more than the one measured
+    readonly property real full: last?.room > 0 ? last.filled / last.room : 0  // how much of the context the last chat took
     readonly property var visibleKeys: (model.settings ?? []).filter(one => !one.more).map(one => one.key)
     readonly property var moreKeys: (model.settings ?? []).filter(one => one.more).map(one => one.key)
     readonly property var coming: model.engine?.getting ?? null // its engine, on its way
@@ -53,11 +55,16 @@ ColumnLayout {
                     implicitHeight: 8
                     radius: 4
                     color: page.there ? Look.good : page.how === "off" ? Look.edge : Look.accent
+                    // In steps: the processor draws this window, and while it fades that is the whole
+                    // window for each picture on the screen. On one of 240 Hz that took nearly two cores,
+                    // which a model that partly runs on the processor needs itself.
                     SequentialAnimation on opacity {
                         running: page.how === "loading" || page.how === "writing"
                         loops: Animation.Infinite
-                        NumberAnimation { to: 0.35; duration: 600 }
-                        NumberAnimation { to: 1; duration: 600 }
+                        PropertyAction { value: 0.35 }
+                        PauseAnimation { duration: 600 }
+                        PropertyAction { value: 1 }
+                        PauseAnimation { duration: 600 }
                         onStopped: parent.opacity = 1
                     }
                 }
@@ -120,6 +127,13 @@ ColumnLayout {
         Trouble { required property var modelData; trouble: modelData }
     }
     Words {
+        visible: !!page.model.failed
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        color: Look.warn
+        text: page.model.failed ? "A request failed " + Say.moment(page.model.failed.when) + ". " + page.model.failed.text : ""
+    }
+    Words {
         visible: (page.model.spill ?? 0) > 0
         Layout.fillWidth: true
         wrapMode: Text.Wrap
@@ -161,16 +175,27 @@ ColumnLayout {
             }
             Figure {
                 title: "Writing speed"
-                value: page.how === "writing" && page.live > 0 ? page.live : page.last ? Say.speed(page.last.speed) : page.model.measured ? Say.speed(page.model.measured) : "–"
+                value: page.how === "writing" && page.live > 0 ? page.live : page.told ? Say.speed(page.last.speed) : page.model.measured ? Say.speed(page.model.measured) : "–"
                 unit: value === "–" ? "" : "tokens/s"
-                note: page.how === "writing" && page.live > 0 ? "Right now" : page.last ? "In the last reply, " + Say.many(page.last.wrote) + " tokens long" + (page.model.measured ? ". Measured with these settings: " + Say.speed(page.model.measured) : "") : page.model.measured ? "Measured with these settings" : "Shown once it writes something"
+                note: page.how === "writing" && page.live > 0 ? "Right now" : page.told ? (page.last.long ? "In a reply of " : "In a short reply of ") + Say.many(page.last.wrote) + " tokens" + (page.model.measured ? ". Measured with these settings: " + Say.speed(page.model.measured) : "") : page.model.measured ? "Measured with these settings" : "Shown once it writes something"
             }
             Figure {
                 title: "Wait before it writes"
-                value: page.last ? Say.speed(page.last.wait) : "–"
-                unit: value === "–" ? "" : "s"
+                readonly property var wait: page.last?.wait > 0 ? Say.wait(page.last.wait) : ["–", ""]
+                value: wait[0]
+                unit: wait[1]
                 note: page.last ? "It read " + Say.many(page.last.read) + " new tokens first" : "The time it takes to read what the app sent"
             }
+        }
+        Words {
+            visible: page.full > 0
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            wrapMode: Text.Wrap
+            font.pixelSize: 13
+            color: page.full >= 0.9 ? Look.warn : Look.faint
+            text: page.full >= 1 ? "The last chat filled the whole context, so its reply was cut short. Choose a longer context, or start a new chat in the app."
+                : "The last chat filled " + (page.full < 0.01 ? "less than 1" : Math.min(99, Math.round(page.full * 100))) + " % of the context, " + Say.many(page.last?.filled ?? 0) + " tokens."
         }
     }
 

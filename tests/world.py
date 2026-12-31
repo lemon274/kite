@@ -90,6 +90,8 @@ def serve(line):
         time.sleep(0.2); os.kill(os.getpid(), 11)
     if "REFUSE" in said:
         return answer({"error": {"message": "too long: " + said, "code": 400}}, "400 Bad Request")
+    if "TOOLONG" in said:          # word for word as llama.cpp b13849 says it, but for the quote
+        return answer({"error": {"code": 400, "message": "request (71204 tokens) exceeds the available context size (32768 tokens), try increasing it: " + said, "type": "exceed_context_size_error", "n_prompt_tokens": 71204, "n_ctx": 32768}}, "400 Bad Request")
     if "SLOW" in said:
         line.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n")
         for i in range(60):

@@ -10,6 +10,10 @@ QtObject {
     function speed(value: real): string {
         return value >= 100 ? Math.round(value).toString() : value.toFixed(1);
     }
+    // A short time with its unit, as two parts.
+    function wait(seconds: real): var {
+        return seconds < 0.1 ? [Math.max(1, Math.round(seconds * 1000)).toString(), "ms"] : [speed(seconds), "s"];
+    }
     function lasting(seconds: real): string {
         if (seconds < 90)
             return Math.max(1, Math.round(seconds)) + " s";

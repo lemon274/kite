@@ -621,6 +621,64 @@ private slots:
         QVERIFY(!says("On the card now: Loops 1. What is chosen here counts from the next load."));
     }
 
+    void theDotHardlyTakesTheProcessor() {
+        QVariantMap busy = state("ready");
+        QVariantList models = busy["models"].toList();
+        QVariantMap one = models[0].toMap();
+        for (const char *how : {"writing", "loading"}) {
+            one["state"] = how;
+            models[0] = one;
+            busy["models"] = models;
+            open("ready", 1080, 820);
+            kite->show(busy);
+            QTest::qWait(300);
+            int drawn = 0;
+            connect(window, &QQuickWindow::frameSwapped, this, [&drawn] { ++drawn; });
+            QTest::qWait(1500);
+            QVERIFY2(drawn >= 1 && drawn <= 6, qPrintable(QString("drawn %1 times in 1.5 s while %2").arg(drawn).arg(how)));
+            cleanup();
+        }
+    }
+
+    void aSlipOfTheFingerDoesNotCloseIt() {
+        open("ready", 1080, 820);
+        QTest::keyClick(window, Qt::Key_Q);
+        QTest::qWait(30);
+        QVERIFY(window->isVisible());
+        QTest::keyClick(window, Qt::Key_Q, Qt::ControlModifier);
+        QTest::qWait(30);
+        QVERIFY(!window->isVisible());
+    }
+
+    void theLastReplyIsSaidAsItWas() {
+        open("ready", 1080, 1600);
+        QVariantMap next = state("ready");
+        QVariantList models = next["models"].toList();
+        QVariantMap one = models[0].toMap();
+        const auto with = [&](const QVariantMap &last, const QVariant &measured, const QVariant &failed = {}) {
+            one["last"] = last;
+            one["measured"] = measured;
+            one["failed"] = failed;
+            models[0] = one;
+            next["models"] = models;
+            kite->show(next);
+        };
+        with({{"speed", 236.4}, {"wrote", 40}, {"long", false}, {"wait", 0.0144}, {"read", 4}, {"filled", 180}, {"room", 262144}}, 147.2);
+        QVERIFY(says("147") && says("Measured with these settings") && !says("236"));
+        QVERIFY(says("14") && says("ms"));
+        QVERIFY(says("The last chat filled less than 1 % of the context, 180 tokens."));
+        with({{"speed", 236.4}, {"wrote", 40}, {"long", false}, {"wait", 1.24}, {"read", 4}, {"filled", 60000}, {"room", 65536}}, {});
+        QVERIFY(says("236") && says("In a short reply of 40 tokens"));
+        QVERIFY(says("1.2") && says("s") && !says("ms"));
+        QVERIFY(says("The last chat filled 92 % of the context, 60,000 tokens."));
+        with({{"speed", 151.0}, {"wrote", 812}, {"long", true}, {"wait", 0}, {"read", 0}, {"filled", 65536}, {"room", 65536}}, 147.2, QVariantMap{{"when", 1767000000}, {"text", "It was too long."}});
+        QVERIFY(says("151") && says("In a reply of 812 tokens. Measured with these settings: 147"));
+        QVERIFY(says("The last chat filled the whole context, so its reply was cut short. Choose a longer context, or start a new chat in the app."));
+        bool failed = false;
+        each(window->contentItem(), [&](QQuickItem *item) { const QString text = item->property("text").toString(); failed = failed || (text.startsWith("A request failed on ") && text.endsWith(". It was too long.")); });
+        QVERIFY(failed);
+    }
+
     void theKeyboardTakesThePageAlong() {
         open("ready", 1080, 500);
         for (int i = 0; i < 24; ++i) {

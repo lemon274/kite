@@ -1,0 +1,31 @@
+name: Linux
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    # Kite is made for Arch, and Ubuntu's Qt is too old for the window. Privileged, as the
+    # tests lock programs in with the real bubblewrap, inside this container.
+    container: {image: "archlinux:base-devel", options: --privileged}
+    timeout-minutes: 15
+    steps:
+      - run: pacman -Syu --noconfirm --needed git python bubblewrap cmake qt6-base qt6-declarative qt6-svg ttf-liberation nodejs
+      - uses: actions/checkout@v4
+      - name: All tests, as an ordinary user
+        run: |
+          # Ubuntu's kernel keeps ordinary users from making a sandbox.
+          lock=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e $lock ]; then echo 0 > $lock; fi
+          useradd -m tester
+          cp -r . /home/tester/kite
+          chown -R tester: /home/tester/kite
+          runuser -u tester -- /home/tester/kite/bin/test

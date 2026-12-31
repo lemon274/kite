@@ -15,6 +15,7 @@ import re
 import socket
 import sys
 import time
+import urllib.parse
 
 from . import addons, http1, models, network, sampling
 from .common import Paths, Problem, where
@@ -24,6 +25,8 @@ ENGINE = {"/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/messa
           "/tokenize", "/detokenize", "/apply-template"}
 SAME = {"/chat/completions", "/completions", "/responses", "/messages", "/embeddings", "/rerank", "/infill"}  # said without /v1
 TIMINGS = re.compile(rb'"timings":\s*(\{[^{}]*\})')
+# How the engines say that a request doesn't fit the context, and how long it was: llama.cpp, then Strata.
+TOO_LONG = re.compile(rb'"n_prompt_tokens":\s*(\d+)|request exceeds the context window: (?:the )?prompt \((\d+) tokens\)')
 MOST = 512 << 20   # of requests held in memory at once
 STORY = "Write a story about a lighthouse keeper who finds a letter in a bottle. Describe the island, the storm and the letter."
 
@@ -223,14 +226,27 @@ class Door:
 
     def page(self, path, allowed):
         if path in ("/v1/models", "/models"):
-            rows = []
-            for model in self.state["models"]:
-                for name in [model["name"]] + model["names"]:
-                    rows.append({"id": name, "object": "model", "created": 0, "owned_by": "kite"})
-            return http1.answer(200, {"object": "list", "data": rows}, allowed)
+            return http1.answer(200, {"object": "list", "data": self.rows()}, allowed)
+        if one := re.fullmatch(r"(?:/v1)?/models/(.+)", path):
+            name = urllib.parse.unquote(one[1])
+            if row := next((row for row in self.rows() if row["id"] == name), None):
+                return http1.answer(200, row, allowed)
+            raise http1.Bad(404, f"There is no model called {name[:100]}. /v1/models lists those there are.")
         if path in ("/", "/health", "/v1/health", "/v1"):
             return http1.answer(200, {"status": "ok", "kite": "Runs language models. Apps use /v1/chat/completions."}, allowed)
         raise http1.Bad(404, f"Kite has nothing at {path[:100]}.")
+
+    def rows(self):
+        """The models as apps see them. What OpenAI's API doesn't have is named as OpenRouter does, and `thinking` is Kite's own."""
+        rows = []
+        for model in self.state["models"]:
+            for name in [model["name"]] + model["names"]:
+                choice = name.removeprefix(model["name"])        # @low and the like
+                rows.append({"id": name, "object": "model", "created": 0, "owned_by": "kite", "name": f"{model['title']} {choice}".strip(),
+                             **({"context_length": model["context"]} if model["context"] else {}),
+                             "architecture": {"input_modalities": ["text", "image"] if model["pictures"] else ["text"], "output_modalities": ["text"]},
+                             "thinking": model["thinking"]})
+        return rows
 
     async def hook(self, function, request, *values):
         """An add-on's function, on the side, so a slow one can't hold up the
@@ -340,10 +356,11 @@ class Door:
             self.active[number] = (engine, stop)
             try:
                 await self.exchange(request.path, headers, raw, from_engine, to_engine, writer, allowed, engine, started)
-            except (OSError, asyncio.IncompleteReadError):
+            except (OSError, asyncio.IncompleteReadError) as error:
                 if writer.is_closing():
                     return
-                self.tell(broken=engine)
+                if not ended and not isinstance(error, TimeoutError):      # that one is an app that stopped reading
+                    self.tell(failed=engine, path=request.path)
                 if not getattr(writer, "answered", False):
                     raise http1.Bad(503 if ended else 502, "The model was unloaded." if ended else "The model stopped before it answered.") from None
                 writer.transport.abort()  # an answer that breaks off must not look complete
@@ -378,6 +395,10 @@ class Door:
             tail = (tail + piece)[-8192:]
             writer.write(piece)
             await asyncio.wait_for(writer.drain(), 60)
+        if int(status) >= 400:
+            # Numbers only: what the engine says about it may quote the request.
+            found = TOO_LONG.search(tail)
+            self.tell(failed=engine, path=path, status=int(status), asked=int(found[1] or found[2]) if found else 0)
         self.report_speed(engine, tail, (first or time.monotonic()) - started if stream else None)
 
     @staticmethod
