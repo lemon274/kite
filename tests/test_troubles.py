@@ -921,7 +921,7 @@ class Getting(World):
                     "sizes": [{"title": name, "note": "", "file": f"Some-30B-{name}.gguf", "bytes": 6000, "items": [self.item("a/Some-30B-GGUF", f"Some-30B-{name}.gguf")]} for name in names]}
 
         lists = iter((found(["Q4_K_M"]), found(["BF16", "Q8_0", "Q4_K_M"]), found(["BF16"])))
-        real, getting.look = getting.look, lambda text, suggestions, room: next(lists)
+        real, getting.look = getting.look, lambda text, suggestions, room, whole=0: next(lists)
         self.addCleanup(setattr, getting, "look", real)
         shown = (await self.kite.look("x"))["sizes"][0]["file"]
         self.kite.found.clear()                            # as after a restart

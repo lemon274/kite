@@ -1,5 +1,6 @@
 """The parts by themselves."""
 
+import io
 import tempfile
 import threading
 import time
@@ -275,6 +276,38 @@ class Looking(unittest.TestCase):
         self.assertEqual((size["title"], size["quant"], size["bits_each"], size["pictures"]), ("UD-Q2_K_XL", "UD-Q2_K_XL", 3.6, 0))
         self.repo("a/One-7B-GGUF", ("deep/One-7B-Q8_0-00001-of-00002.gguf", 4 << 30), ("deep/One-7B-Q8_0-00002-of-00002.gguf", 3 << 30), ("One.gguf", 5))
         self.assertEqual([(size["quant"], size["bits_each"]) for size in getting.summary(self.look("a/One-7B-GGUF"))["sizes"]], [("Q8_0", 0), ("", 0)])   # nothing is made up
+
+    def two_files(self):
+        """Qwen4 as it is there: a folder for each size, and the last file of each is its table."""
+        folder = "unsloth/Qwen4-35B-A3B-GGUF"
+        self.repo(folder, *((f"{size}/Qwen4-35B-A3B-{size}-0000{i}-of-00002.gguf", length) for size, *parts in (("UD-Q6_K_XL", 30 << 30, 21 << 30), ("UD-IQ4_XS", 20 << 30, 11 << 30), ("UD-Q4_K_XL", 24 << 30, 11 << 30)) for i, length in enumerate(parts, 1)),
+                  ("mmproj-BF16.gguf", 1 << 30))
+        self.answers[f"/api/models/{folder}?"]["gguf"] = {"architecture": "qwen4exp"}
+        asked, real = [], hub.urllib.request.urlopen
+        self.addCleanup(setattr, hub.urllib.request, "urlopen", real)
+
+        def header(request, timeout):
+            asked.append(request.full_url)
+            with tempfile.TemporaryDirectory() as place:
+                return io.BytesIO(gguf(Path(place) / "a.gguf", "qwen4exp", 1 << 20, table=1 << 19).read_bytes()[:1 << 18])
+        hub.urllib.request.urlopen = header
+        return folder, asked
+
+    def test_a_suggestion_in_two_files_comes_whole(self):
+        self.two_files()
+        found = getting.look("qwen4", self.kite.suggestions, 14 << 30, 76 << 30)
+        self.assertEqual((found["best"], [(size["bytes"] >> 30, len(size["items"])) for size in found["sizes"]]), (0, [(51, 3), (31, 3)]))
+        self.assertEqual(getting.look("qwen4", self.kite.suggestions, 7 << 30, 39 << 30)["best"], 1)
+
+    def test_every_size_of_a_suggestion_can_be_seen(self):
+        folder, asked = self.two_files()
+        found = getting.look(f"{folder}:all", self.kite.suggestions, 7 << 30, 39 << 30)
+        self.assertEqual(len(asked), 2)              # two of them share a table
+        self.assertEqual([size["title"] for size in found["sizes"]], ["UD-Q6_K_XL", "UD-Q4_K_XL", "UD-IQ4_XS"])
+        self.assertEqual((found["sizes"][found["best"]]["title"], found["missing"]), ("UD-Q4_K_XL", ""))      # 24 GB of it in memory, of 39
+        self.assertIn("More than this PC", found["sizes"][0]["note"])
+        [size] = getting.look(f"https://huggingface.co/{folder}/tree/main/UD-Q4_K_XL", self.kite.suggestions, 7 << 30, 39 << 30)["sizes"]
+        self.assertEqual(size["title"], "UD-Q4_K_XL")
 
     def test_something_like_a_suggestion_is_not_it(self):
         self.repo("someone/Muse-Glimmer-1.5-30B-Heretic", ("Muse-Glimmer-1.5-30B-Heretic-Q4_K_M.gguf", 5 << 30))

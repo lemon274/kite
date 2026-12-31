@@ -201,6 +201,7 @@ ColumnLayout {
                 if (m.spread)
                     return page.there ? Say.size(m.on_card ?? 0) + " of it is on the card: the chat, and the experts it uses most. The others wait in normal memory."
                         : "It uses whatever is free on the card, at least " + Say.size(need.least ?? 0) + ". The more there is, the faster it writes. The rest of it, up to " + Say.size(need.total - need.least) + ", goes in normal memory."
+                          + (m.on_disk > 0 ? " Another " + Say.size(m.on_disk) + " is a table that stays on the disk." : "")
                           + (m.short > 0 ? " Now " + Say.size(m.short) + " is missing." : "")
                           + (page.lacks > 0 ? " Normal memory has " + Say.size(page.roomBeside) + " for it now, so some of the model would be read from the disk over and over, which is slow." : "");
                 const all = "With these settings it needs " + Say.size(need.total ?? 0) + " of the card, " + Say.size(need.chat ?? 0) + " of that for the chat.";

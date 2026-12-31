@@ -22,8 +22,8 @@ from kite.manager import Manager  # noqa: E402
 GB = 1 << 30
 
 
-def gguf(path, kind, size=4096, experts=0, **facts):
-    """A model file with a header and nothing much behind it. `experts` of its bytes are experts."""
+def gguf(path, kind, size=4096, experts=0, table=0, **facts):
+    """A model file with a header and nothing much behind it. `experts` of its bytes are experts, or `table` of them the table that stays on the disk."""
     def text(value):
         data = value.encode()
         return struct.pack("<Q", len(data)) + data
@@ -40,10 +40,12 @@ def gguf(path, kind, size=4096, experts=0, **facts):
         return struct.pack("<I", 8) + text(one)
 
     meta = {"general.architecture": kind, **{name if name.startswith(("general.", "tokenizer.")) else f"{kind}.{name}": each for name, each in facts.items()}}
-    data = b"GGUF" + struct.pack("<IQQ", 3, 2 if experts else 1, len(meta)) + b"".join(text(name) + value(each) for name, each in meta.items())
+    data = b"GGUF" + struct.pack("<IQQ", 3, 2 if experts or table else 1, len(meta)) + b"".join(text(name) + value(each) for name, each in meta.items())
     data += text("output.weight") + struct.pack("<IQIQ", 1, 32, 0, 0)
     if experts:
         data += text("blk.0.ffn_up_exps.weight") + struct.pack("<IQIQ", 1, 32, 0, size - experts)
+    elif table:
+        data += text("per_layer_token_embd.weight") + struct.pack("<IQIQ", 1, 32, 0, size - table)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as file:
         file.write(data)
@@ -151,11 +153,13 @@ class World(unittest.IsolatedAsyncioTestCase):
             "small": lambda: gguf(self.paths.models / "someone/Tiny-Thinker-1B-GGUF/Tiny-Thinker-1B-Q8_0.gguf", "llama", 1 * GB, **usual, **{"tokenizer.chat_template": "{% if enable_thinking %}"}),
             "slowly": lambda: gguf(self.paths.models / "someone/Slowly-2B-GGUF/Slowly-2B-Q8_0.gguf", "llama", 2 * GB, **usual),
             "large": lambda: gguf(self.paths.models / "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF/NemoChonk-Nano-IQ2_S.gguf", "nemochonk", 32 * GB, experts=30 * GB, **usual),
+            "tabled": lambda: [gguf(self.paths.models / f"unsloth/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-UD-IQ4_XS-0000{i}-of-00002.gguf", "qwen4exp", size * GB, experts, table, nextn_predict_layers=1, **{**usual, "tokenizer.chat_template": "{% if enable_thinking %}"})
+                               for i, size, experts, table in ((1, 20, 17 * GB, 0), (2, 12, 0, 11 * GB))],
             "broken": lambda: gguf(self.paths.models / "someone/Broken-9B-GGUF/Broken-9B-Q4_K_M.gguf", "zzz", 2 * GB, **usual),
         }
         for name in self.models:
             makes[name]()
-        for key, version, kinds in (("llama", "b13712", ["llama", "muse-glimmer", "nemochonk"]), ("dory", "c7a2009584", ["dory2"])):
+        for key, version, kinds in (("llama", "b13712", ["llama", "muse-glimmer", "nemochonk", "qwen4exp"]), ("dory", "c7a2009584", ["dory2"])):
             folder = self.paths.engines / f"{key}-{version}"
             folder.mkdir()
             (folder / "llama-server").write_text(ENGINE)

@@ -263,10 +263,11 @@ def about(repo, path, bytes_, weights):
     return {"quant": hub.quant(path), "from": repo, "bits_each": round(bytes_ * 8 / weights, 1) if weights else 0}
 
 
-def note_for(size, room):
+def note_for(size, room, spread=False):
     bits = size["bits"]
     good = "The original, in full" if bits > 8 else "Practically the original" if bits > 6 else "Very close to the original" if bits > 4 else "Close to the original" if bits == 4 else "Noticeably weaker answers"
-    return good + ("" if size["bytes"] * 1.03 + (1600 << 20) <= room else ". Partly in normal memory, so slower")
+    good += f". {gb(size['table'])} of it stays on the disk" if size.get("table") else ""
+    return good + ("" if hub.in_memory(size) * 1.03 + (1600 << 20) <= room else ". More than this PC has memory for" if spread else ". Partly in normal memory, so slower")
 
 
 FORMS = r"(?:-(?:gguf|nvfp4|m?xfp\d|fp\d+|int\d|bf16|awq|gptq|mlx|\d+bit))*"   # the same model in another form
@@ -279,15 +280,19 @@ def leads_to(one, repo, plain):
     return not (repo or "").lower().endswith("gguf") and any(re.fullmatch(re.escape(stem) + FORMS, plain) for stem in one.stems)
 
 
-def look(text, suggestions, room):
-    """What the user may mean. Runs in a thread; needs the internet."""
+def look(text, suggestions, room, whole=0):
+    """What the user may mean. `room` is what the card has for it, and `whole` all the memory of this
+    PC, the card's too. Runs in a thread; needs the internet."""
     repo, wanted = hub.parse(text)
+    every = bool(repo) and text.strip().endswith(":all")     # all that its maker has, also of a suggestion
+    if every:
+        wanted = None
     file = wanted.rsplit("/", 1)[-1].lower() if (wanted or "").lower().endswith(".gguf") else ""
     plain = re.sub(r"[^a-z0-9.]+", "-", (repo.split("/")[1] if repo else text).lower()).strip("-")
-    for one in suggestions:
+    for one in suggestions if not every else ():
         if leads_to(one, repo, plain) and (not file or any(place.lower().endswith(file) for _, place, *_ in one.sizes)):
-            found = suggested(one, room)
-            if wanted and (file or ":" in text.split("/")[-1]):
+            found = suggested(one, room, whole)
+            if wanted and (file or ":" in text.split("/")[-1] or re.search(r"/tree/[^/]+/[^/]", text)):    # some have a folder for each size
                 at = next((i for i, size in enumerate(found["sizes"]) if wanted.lower().rsplit("/", 1)[-1] in size["file"].lower()), None)
                 if at is None and repo == one.repo:
                     break                        # its maker may have more sizes than are suggested
@@ -314,10 +319,15 @@ def look(text, suggestions, room):
         if not exact and (file or not re.search(r"/(?:blob|resolve|tree|raw)/", text)):    # a link to a README is no size
             missing = wanted
         sizes = exact or sizes
+    if found["kind"]:
+        hub.look_for_tables(found)
+    # One whose experts live in normal memory may be far larger than the card. The rest of the PC needs some too.
+    spread = whole and found["kind"] and found["kind"] in {one.kind for one in suggestions if one.spread}
+    room = max(room, whole - (10 << 30)) if spread else room
     choice = hub.best(sizes, room)
     pictures = found["pictures"][:1]
     return {"title": hub.nice_name(found["repo"]), "missing": missing, "by": found["repo"].split("/")[0], "repo": found["repo"], "kind": found["kind"], "best": sizes.index(choice),
-            "sizes": [{"title": size["label"], "bits": size["bits"], "note": note_for(size, room), "file": size["files"][0]["path"], "bytes": size["bytes"],
+            "sizes": [{"title": size["label"], "bits": size["bits"], "note": note_for(size, room, spread), "file": size["files"][0]["path"], "bytes": size["bytes"],
                        **about(found["repo"], size["files"][0]["path"], size["bytes"], found.get("weights", 0)),
                        "items": [item(found["repo"], found["commit"], file) for file in size["files"] + pictures]} for size in sizes]}
 
@@ -328,7 +338,15 @@ def fitting(sizes, room):
     return next((i for i, bytes_ in enumerate(sizes) if bytes_ + (700 << 20) <= room), len(sizes) - 1)
 
 
-def suggested(one, room):
+def advised(one, room, whole, there=None):
+    """Which of a suggestion's sizes is best here, of those that are still `there`: (number, size) each."""
+    there = there or [(i, bytes_) for i, (_, _, bytes_, _) in enumerate(one.sizes)]
+    if one.needs:
+        return next((at for at, (i, _) in enumerate(there) if one.needs[i] <= whole), len(there) - 1)
+    return 0 if one.spread or not room else fitting([bytes_ for _, bytes_ in there], room)
+
+
+def suggested(one, room, whole=0):
     """The same for one of the add-ons' suggestions, with its exact files looked up."""
     known = {}
 
@@ -338,9 +356,9 @@ def suggested(one, room):
         if repo not in known:
             known[repo] = hub.files(repo)
         found = known[repo]
-        for file in [file for size in found["sizes"] for file in size["files"]] + found["pictures"]:
-            if file["path"] == path:
-                return item(repo, found["commit"], file)
+        for files in [size["files"] for size in found["sizes"]] + [[file] for file in found["pictures"]]:
+            if files[0]["path"] == path:         # a large model comes in several, and is nothing without all of them
+                return [item(repo, found["commit"], file) for file in files]
         raise Problem(f"{path} isn't on Hugging Face any more.", 404)
 
     def those(places):
@@ -349,23 +367,24 @@ def suggested(one, room):
         there = []
         for place in places:
             try:
-                there.append(find(place))
+                there += find(place)
             except Problem as problem:
                 if problem.status != 404:
                     raise
                 gone = problem
         return there
 
-    sizes, gone = [], None
-    for title, place, bytes_, note in one.sizes:
+    sizes, there, gone = [], [], None
+    for i, (title, place, _, note) in enumerate(one.sizes):
         if not (main := those([place])):
             continue
         items = main + those(one.extra)
-        [repo, file, bytes_] = [items[0][key] for key in ("repo", "name", "size")]
+        repo, file, bytes_ = main[0]["repo"], main[0]["name"], sum(part["size"] for part in main)
+        there.append((i, bytes_))
         sizes.append({"title": title, "note": note, "file": file, "bytes": bytes_, "items": items, **about(repo, file, bytes_, known[repo].get("weights", 0))})
     if not sizes:
         raise gone
-    return {"title": one.title, "by": one.by, "repo": one.repo, "kind": one.kind, "missing": "", "best": 0 if one.spread else fitting([size["bytes"] for size in sizes], room), "sizes": sizes, "name": one.name}
+    return {"title": one.title, "by": one.by, "repo": one.repo, "kind": one.kind, "missing": "", "best": advised(one, room, whole, there), "sizes": sizes, "name": one.name}
 
 
 def summary(found):

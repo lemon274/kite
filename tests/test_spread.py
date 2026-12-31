@@ -111,6 +111,65 @@ class Spread(World):
         self.assertEqual((one["best"], one["have"], one["sizes"][0]["over"]), (0, True, 0))
 
 
+class Tabled(World):
+    """A model in two files, of which the second is a table that stays on the disk."""
+    models = ("tabled", "small")
+
+    def model(self):
+        return self.kite.model("qwen4")
+
+    async def test_the_table_takes_no_memory(self):
+        model, need = self.model(), self.kite.plan(self.model())[3]
+        self.assertEqual((model.bytes, model.table, model.experts), (32 * GB, 11 * GB, 17 * GB))
+        self.assertEqual(need["weights"], 21 * GB)
+        self.assertLess(need["least"], 9 * GB)       # so it runs on a card of 8 or 16 GB
+        self.assertEqual(self.kite._model(model)["on_disk"], 11 * GB)
+
+    async def test_the_file_is_mapped_so_the_table_can_stay_there(self):
+        real = addons.free_memory
+        self.addCleanup(setattr, addons, "free_memory", real)
+        addons.free_memory = lambda: 60 * GB         # enough to hold it all, which would read the table too
+        flags = self.kite.plan(self.model())[2]
+        self.assertEqual((flags["--load-mode"], flags["--lazy-mode"]), ("mmap", "on"))
+        self.assertNotIn("--override-tensor", flags)     # with that, llama.cpp doesn't fit it to the card and can't start
+        self.assertNotIn("hold", self.kite.plan(self.model())[1])
+        self.assertNotIn("--lazy-mode", self.kite.plan(self.kite.model("tiny-thinker-1b"))[2])
+
+    async def test_its_experts_are_sent_to_the_card(self):
+        flags = self.kite.plan(self.model())[2]
+        self.assertEqual((flags["--moe-cache-fit"], flags["--fit-target"], "--moe-cache-cpu-share" in flags), (True, 1024, False))
+        self.assertNotIn("--moe-cache-fit", self.kite.plan(self.model(), {"experts": "Stay where they are"})[2])
+
+    async def test_it_can_write_ahead(self):
+        flags = self.kite.plan(self.model(), {"ahead": "On"})[2]
+        self.assertEqual((flags["--spec-type"], flags["--spec-draft-n-max"]), ("draft-mtp", 2))
+        self.assertNotIn("--spec-type", self.kite.plan(self.model())[2])      # it is slower while the experts come and go
+        self.assertNotIn("ahead", self.kite.plan(self.kite.model("tiny-thinker-1b"))[1])
+
+    async def test_how_long_it_thinks(self):
+        for said, meant in ((None, "high"), ("none", None), ("minimal", None), ("low", "low"), ("medium", "high"), ("max", "xhigh"), ("nonsense", "high")):
+            _, answer = await self.chat("qwen4", **({"reasoning_effort": said} if said else {}))
+            self.assertEqual(answer["body"]["chat_template_kwargs"], {"enable_thinking": True, "reasoning_effort": meant} if meant else {"enable_thinking": False}, said)
+            self.assertNotIn("reasoning_effort", answer["body"])
+
+    async def test_an_app_that_only_knows_on_and_off(self):
+        for app, name, meant in ((False, "qwen4", {"enable_thinking": False}), (True, "qwen4@off", {"enable_thinking": True, "reasoning_effort": "high"}), (True, "qwen4@longest", {"enable_thinking": True, "reasoning_effort": "xhigh"})):
+            _, answer = await self.chat(name, chat_template_kwargs={"enable_thinking": app})
+            self.assertEqual(answer["body"]["chat_template_kwargs"], meant)
+
+    async def test_quick_answers_have_their_own_values_and_the_app_wins(self):
+        _, answer = await self.chat("qwen4@off", temperature=0.1)
+        self.assertEqual([answer["body"].get(key) for key in ("temperature", "top_p", "presence_penalty")], [0.1, 0.8, 1.5])
+        _, answer = await self.chat("qwen4")
+        self.assertNotIn("presence_penalty", answer["body"])
+
+    async def test_the_size_that_suits_the_pc_is_advised(self):
+        one = next(one for one in self.kite.kite.suggestions if one.name == "qwen4")
+        for total, best in ((60, 0), (31, 1)):       # with the 16 GB of the card
+            self.kite.pc = {"memory": {"total": total * GB}, "disk": None}
+            self.assertEqual(self.kite._suggestion(one)["best"], best)
+
+
 class Parts(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "Windows has another list")
     def test_what_an_engine_started_from_a_second_thread_is_its_own(self):

@@ -44,6 +44,16 @@ class Model:
         return self.meta.get("kite.experts", 0)
 
     @property
+    def table(self):
+        """How many bytes of it stay on the disk while it runs."""
+        return self.meta.get("kite.table", 0)
+
+    @property
+    def drafts(self):
+        """Whether it has a part of its own that guesses the next words."""
+        return bool(self.fact("nextn_predict_layers", 0))
+
+    @property
     def scale(self):
         """12B and the like."""
         label = str(self.meta.get("general.size_label", ""))
@@ -72,8 +82,7 @@ class Library:
                     mark = (str(path), tuple((file.stat().st_size, file.stat().st_mtime_ns) for file in files))
                     meta = self.known.get(mark)
                     if not meta:
-                        meta = gguf.read(path)
-                        meta["kite.experts"] += sum(gguf.read(file)["kite.experts"] for file in files[1:])
+                        meta = gguf.read_all(files)
                 except (OSError, Problem, ValueError) as error:
                     missing = isinstance(error, FileNotFoundError) and part
                     troubles.append((str(path), "A part of it is missing." if missing else getattr(error, "text", "This file can't be read.")))

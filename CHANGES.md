@@ -3,6 +3,13 @@
 Each release has its part here, and what starts with a dash is also shown in
 Kite's Settings. The number is the one in `kite/__init__.py`.
 
+## 1.4
+
+- Qwen4 35B is among the models Kite suggests, with a size for a card of 16 GB and one for a card of 8 GB. Kite advises the one that suits the PC.
+- Models that keep a large table on the disk, and models that come in several files, count only what they take of the memory.
+- Models that can guess their next words can do so, under More, Write ahead. It is quicker for one that fits on the card as a whole.
+- Every size its maker has can be seen from a suggested model.
+
 ## 1.3
 
 - Strata is there on Windows too. It has not been tried with a card there yet.

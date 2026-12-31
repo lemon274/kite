@@ -39,9 +39,23 @@ def setup(kite):
                  # reads in pieces of 2048, and up to 1.9 GB with its own 4096, which has crashed it.
                  args=lambda follow, model: {"--moe-cache-fit": True, "--moe-cache-cpu-share": 0.85, "--fit-target": 2048, "--ubatch-size": 2048, "--batch-size": 2048} if follow else {})
 
-    kite.setting("hold", "Normal memory", {"Automatic": 10 << 30, "Hold on to it": 3 << 30, "Share it": None}, models=lambda model: model.experts, more=True,
+    kite.setting("hold", "Normal memory", {"Automatic": 10 << 30, "Hold on to it": 3 << 30, "Share it": None}, models=lambda model: model.experts and not model.table, more=True,
                  help="Held memory makes it a little faster, but other programs can't have it while the model is loaded. Automatic holds it when 10 GB stays free for them.",
                  args=hold)
+
+    # A table of word pairs, larger than all the rest of some models, of which each word needs a few
+    # rows. llama.cpp can only pick those from the disk when it maps the file, so nothing is held then.
+    # It keeps the table off the card by itself. Said with --override-tensor, as some advise, it no
+    # longer fits the rest to the card, and doesn't start.
+    # Mapped as a whole it was slower: 66 tokens/s, against 84.
+    kite.flags(None, lambda model, chosen: {"--lazy-mode": "on", "--load-mode": "mmap"} if model.table else {})
+
+    # Some models have a small part that guesses the next words, so the rest only has to check them.
+    # That is for models that are on the card as a whole. With its experts in normal memory Qwen4 wrote
+    # 43 tokens/s with it and 60 without on 8 GB of card, and about 100 either way on 12 GB.
+    kite.setting("ahead", "Write ahead", {"Off": None, "On": 2}, models=lambda model: model.drafts, more=True,
+                 help="A small part of the model guesses the next words, and the rest only checks them. The answers stay as good. It is quicker when the whole model is on the card, and often slower when it isn't.",
+                 args=lambda words, model: {"--spec-type": "draft-mtp", "--spec-draft-n-max": words} if words else {})
 
     kite.setting("together", "Answers at once", [1, 2, 4], more=True, models=lambda model: model.kind != "dory2",
                  help="For apps that send several requests at the same time. They share the context.",
