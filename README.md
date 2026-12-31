@@ -8,12 +8,13 @@ of them. That is all it does: no chat window, and nothing is ever saved.
 - **NemoChonk Nano**, Mistral's 95B model, which lives mostly in normal memory
 - **Qwen4 35B**, Alibaba's, with a size for a card of 16 GB and one for a card of 8 GB
 - **Agnes 3.1 Flash**, Agnes AI's 42B model for code and tools
+- **Inkling 2 Mini**, Thinking Machines' looped 26B model for code and tools
 - any other model llama.cpp can run
 
 Open **Kite** from the app launcher, press **Get it**, and point an app at
-`http://127.0.0.1:8085/v1` with the name `dory-2.0`, `glimmer-1.5`, `nemochonk`, `qwen4` or
-`agnes-3.1`. It works like OpenAI's API and needs no key. The model loads when an app
-asks for it, and leaves the card after 15 minutes without a request.
+`http://127.0.0.1:8085/v1` with the name `dory-2.0`, `glimmer-1.5`, `nemochonk`, `qwen4`,
+`agnes-3.1` or `inkling-2`. It works like OpenAI's API and needs no key. The model loads
+when an app asks for it, and leaves the card after 15 minutes without a request.
 
 **On Windows 11** it installs in two steps: see [windows/README.md](windows/README.md).
 
@@ -168,6 +169,9 @@ Kite hasn't measured it, and doesn't offer Strata for it.
 |---|---|---|---|
 | Q6_K | 16 GB | 64 GB | 54.3 GB |
 | IQ3_M | 8 GB | 32 GB | 30.6 GB |
+
+Inkling 2 Mini comes in a size that fits on a card of 16 GB as a whole (UD-IQ3_XXS, 11.5 GB), and a
+better one of which a part waits in normal memory there (UD-Q4_K_XL, 17.0 GB). Kite hasn't measured it either.
 
 NemoChonk and Qwen4 have a second engine, [Strata](https://github.com/Niko1221/Strata). Under
 Settings, Engine, you choose which one runs it. Strata is a download of 720 MB for NemoChonk and 940 MB for Qwen4, and

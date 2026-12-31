@@ -6,6 +6,7 @@ Kite's Settings. The number is the one in `kite/__init__.py`.
 ## 1.8
 
 - Agnes 3.1 Flash is among the models Kite suggests, with a size for a card of 16 GB and one for a card of 8 GB.
+- So is Inkling 2 Mini, with a size that fits on a card of 16 GB as a whole.
 
 ## 1.7
 
