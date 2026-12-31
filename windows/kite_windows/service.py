@@ -76,11 +76,7 @@ class Manager(manager.Manager):
 class Control(control.Control):
     """The same talk over a named pipe, which other users can't write to."""
 
-    def __init__(self, manager, ending=None):
-        super().__init__(manager)
-        self.ending = ending
-
-    async def start(self):
+    async def listen(self):
         loop = asyncio.get_running_loop()
 
         def line():
@@ -125,7 +121,7 @@ class SleepGuard:
             self.power.close()
 
 
-async def serve():
+async def serve(while_open=False):
     import msvcrt
     paths = Paths()
     paths.make()
@@ -140,7 +136,7 @@ async def serve():
     together.add()                 # whatever happens to this program, no model stays behind
     one, ending = Manager(paths), asyncio.Event()
     await one.start()
-    talk = Control(one, ending)
+    talk = Control(one, ending, while_open)
     await talk.start()
     one.sleep_guard = SleepGuard(one)
     await one.sleep_guard.run()
@@ -149,15 +145,16 @@ async def serve():
             await asyncio.wait_for(ending.wait(), 1)
         except asyncio.TimeoutError:
             pass
+    talk.server.close()            # who comes now gets a new service, not one that is leaving
     one.ending = True
     one.sleep_guard.stop()
     await one.stop()
     shutil.rmtree(paths.running, ignore_errors=True)
 
 
-def run():
+def run(while_open=False):
     try:
-        asyncio.run(serve())
+        asyncio.run(serve(while_open))
     except KeyboardInterrupt:
         pass
     sys.stdout and sys.stdout.flush()
@@ -165,11 +162,11 @@ def run():
 
 
 def background():
-    """Starts the service, and starts it again should it ever stop by itself."""
+    """Starts the service for a window, and starts it again should it crash. It ends when the window is closed."""
     starts = []
     while True:
         starts = [then for then in starts if time.monotonic() - then < 60] + [time.monotonic()]
-        line = [sys.executable, "-B", "-X", "utf8", "-c", f"import sys; sys.path[:0] = {_places()!r}; from kite_windows.__main__ import main; main(['serve'])"]
+        line = [sys.executable, "-B", "-X", "utf8", "-c", f"import sys; sys.path[:0] = {_places()!r}; from kite_windows.__main__ import main; main(['serve', '--while-open'])"]
         if subprocess.run(line, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0 or len(starts) >= 5:
             return
         time.sleep(2)

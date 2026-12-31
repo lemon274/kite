@@ -250,6 +250,11 @@ def item(repo, commit, file):
     return {"repo": repo, "commit": commit, "path": file["path"], "name": file["path"].rsplit("/", 1)[-1], "size": file["size"], "sha256": file["sha256"]}
 
 
+def about(repo, path, bytes_, weights):
+    """What exactly a size is, for those who know the names. What a name says is rough: a Q2_K_XL has some 3.6 bits for each weight."""
+    return {"quant": hub.quant(path), "from": repo, "bits_each": round(bytes_ * 8 / weights, 1) if weights else 0}
+
+
 def note_for(size, room):
     bits = size["bits"]
     good = "The original, in full" if bits > 8 else "Practically the original" if bits > 6 else "Very close to the original" if bits > 4 else "Close to the original" if bits == 4 else "Noticeably weaker answers"
@@ -305,6 +310,7 @@ def look(text, suggestions, room):
     pictures = found["pictures"][:1]
     return {"title": hub.nice_name(found["repo"]), "missing": missing, "by": found["repo"].split("/")[0], "repo": found["repo"], "kind": found["kind"], "best": sizes.index(choice),
             "sizes": [{"title": size["label"], "bits": size["bits"], "note": note_for(size, room), "file": size["files"][0]["path"], "bytes": size["bytes"],
+                       **about(found["repo"], size["files"][0]["path"], size["bytes"], found.get("weights", 0)),
                        "items": [item(found["repo"], found["commit"], file) for file in size["files"] + pictures]} for size in sizes]}
 
 
@@ -347,7 +353,8 @@ def suggested(one, room):
         if not (main := those([place])):
             continue
         items = main + those(one.extra)
-        sizes.append({"title": title, "note": note, "file": place.split("/")[-1], "bytes": items[0]["size"], "items": items})
+        [repo, file, bytes_] = [items[0][key] for key in ("repo", "name", "size")]
+        sizes.append({"title": title, "note": note, "file": file, "bytes": bytes_, "items": items, **about(repo, file, bytes_, known[repo].get("weights", 0))})
     if not sizes:
         raise gone
     return {"title": one.title, "by": one.by, "repo": one.repo, "kind": one.kind, "missing": "", "best": 0 if one.spread else fitting([size["bytes"] for size in sizes], room), "sizes": sizes, "name": one.name}
@@ -358,7 +365,7 @@ def summary(found):
     if "list" in found:
         return found
     return {**{key: value for key, value in found.items() if key != "sizes"},
-            "sizes": [{key: size[key] for key in ("title", "note", "file", "bytes")} | {"text": gb(sum(item["size"] for item in size["items"])), "all": sum(item["size"] for item in size["items"]), "main": i in few(found)} for i, size in enumerate(found["sizes"])]}
+            "sizes": [{key: size.get(key) for key in ("title", "note", "file", "bytes", "quant", "from", "bits_each")} | {"text": gb(sum(item["size"] for item in size["items"])), "all": sum(item["size"] for item in size["items"]), "pictures": sum(item["size"] for item in size["items"] if "mmproj" in item["name"].lower()), "main": i in few(found)} for i, size in enumerate(found["sizes"])]}
 
 
 def few(found):

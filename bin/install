@@ -37,18 +37,19 @@ mv "$to.new" "$to"
 ln -sfn "$to/bin/kite" "$HOME/.local/bin/kite"
 sed "s|^Exec=kite|Exec=$HOME/.local/bin/kite|" "$here/share/kite.desktop" > "$apps/kite.desktop"
 cp "$here/share/kite.svg" "$icons/kite.svg"
+systemctl --user disable kite.service >/dev/null 2>&1 || true      # it once started at login
 cp "$here/share/kite.service" "$units/kite.service"
 update-desktop-database "$apps" 2>/dev/null || true
 gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 
 systemctl --user daemon-reload
-systemctl --user enable --quiet kite.service
 systemctl --user reset-failed kite.service 2>/dev/null || true
-systemctl --user restart kite.service
+systemctl --user restart kite.service        # not stop: a window that is open asks for it at once. It ends when nobody uses it
 for _ in $(seq 60); do
   # The service's own process must answer, not something left from before.
-  if systemctl --user is-active --quiet kite.service && "$to/bin/kite" list >/dev/null 2>&1; then
+  if "$to/bin/kite" list >/dev/null 2>&1 && systemctl --user is-active --quiet kite.service; then
     echo "Kite is installed. Open it from the app launcher, or type: kite"
+    if pgrep -x -u "$(id -u)" kite-window >/dev/null; then echo "Its window is still the old one. Close it and open it again."; fi
     exit
   fi
   sleep 0.3

@@ -1,10 +1,11 @@
+# Kite's window starts this, and it ends when that is closed. Nothing starts it at login.
 [Unit]
 Description=Kite, runs language models on this PC
 StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
-ExecStart=%h/.local/bin/kite serve
+ExecStart=%h/.local/bin/kite serve --while-open
 Restart=on-failure
 RestartSec=2
 
@@ -24,6 +25,3 @@ TimeoutStopSec=20
 # they would help, but they stop bubblewrap from working, and then no model
 # loads: ProtectKernelTunables, ProtectProc, PrivateDevices, RestrictNamespaces,
 # ProtectControlGroups, NoNewPrivileges with a setuid bwrap.
-
-[Install]
-WantedBy=default.target

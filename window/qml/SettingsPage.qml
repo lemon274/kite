@@ -43,8 +43,8 @@ ColumnLayout {
             spacing: 6
             Line {
                 title: "Other devices"
-                note: page.network.on && page.network.key ? "Every device on your network that has the key can use Kite. What they say, and the key, travel over your network unencrypted."
-                    : page.network.on ? "Every device on your network can use Kite, without a key. What they say travels over your network unencrypted."
+                note: page.network.on && page.network.key ? "Every device on your network that has the key can use Kite while it is open. What they say, and the key, travel over your network unencrypted."
+                    : page.network.on ? "Every device on your network can use Kite while it is open, without a key. What they say travels over your network unencrypted."
                                       : "Let other devices on your network use Kite, such as Home Assistant or a phone. Now only this PC can."
                 Toggle { checked: page.network.on ?? false; onToggled: win.ask({ "do": "change", "key": "network", "value": checked }) }
             }

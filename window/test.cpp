@@ -282,6 +282,24 @@ private slots:
         QCOMPARE(said, 1);
     }
 
+    void aSizeSaysExactlyWhatItIs() {
+        open("empty", 1080, 1200);
+        QVERIFY(says("All on the card (UD-Q2_K_XL), 11.6 GB. Faster, with weaker answers. The disk has no room for it."));
+        const QVariantMap known{{"title", "Best answers"}, {"note", "Meta's own file"}, {"text", "16.2 GB"}, {"file", "Glimmer-INT4-Q4_K.gguf"}, {"main", true}, {"all", 1e9}, {"quant", "INT4-Q4_K"}, {"bits_each", 4.5}, {"from", "meta-models/Glimmer-GGUF"}, {"pictures", 1717986918.0}};
+        const QVariantMap plain{{"title", "Q8_0"}, {"note", ""}, {"text", "2 GB"}, {"file", "deep/small-Q8_0.gguf"}, {"main", true}, {"all", 2e9}, {"quant", "Q8_0"}, {"bits_each", 0}, {"from", "a/b"}, {"pictures", 0}};
+        kite->value = {{"repo", "a/b"}, {"title", "Glimmer 1.5"}, {"by", "Meta"}, {"best", 0}, {"sizes", QVariantList{known, plain}}};
+        click("Other sizes");
+        QVERIFY(says("INT4-Q4_K") && says("4.5 bits a weight") && says("meta-models/Glimmer-GGUF/Glimmer-INT4-Q4_K.gguf"));
+        int said = 0;
+        each(window->contentItem(), [&](QQuickItem *item) { said += item->property("text").toString() == "Q8_0"; });
+        QCOMPARE(said, 1);                              // not twice in one row
+        QVERIFY(says("a/b/small-Q8_0.gguf"));
+        QVERIFY(says("Models are mostly made with 16 bits a weight. Fewer make the file smaller and quicker, and the answers weaker. The part for pictures, 1.6 GB, is counted in."));
+        kite->value = {{"repo", "a/b"}, {"title", "Small"}, {"by", "a"}, {"best", 0}, {"sizes", QVariantList{plain}}};
+        click("Other sizes");                           // all from one place, which is then said once
+        QVERIFY(says("small-Q8_0.gguf") && says("huggingface.co/a/b"));
+    }
+
     void aSearchSaysHowOftenEachIsUsed() {
         open("empty", 1080, 1200);
         kite->value = {{"list", QVariantList{QVariantMap{{"repo", "a/popular"}, {"downloads", 1234567}}, QVariantMap{{"repo", "b/new"}, {"downloads", 12}}}}};

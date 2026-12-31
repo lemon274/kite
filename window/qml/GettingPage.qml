@@ -25,7 +25,7 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 color: Look.soft
                 figures: true
-                text: page.one.error ? "It isn't ready." : page.one.paused ? "Paused." : "Getting it ready" + (page.one.left ? ", about " + Say.lasting(Math.max(60, page.one.left)) + " left." : ".") + " You can close this window; Kite goes on and tells you when it is done."
+                text: page.one.error ? "It isn't ready." : page.one.paused ? "Paused." : "Getting it ready" + (page.one.left ? ", about " + Say.lasting(Math.max(60, page.one.left)) + " left." : ".") + " Keep Kite open until then. If you close it, it goes on when you open it again."
             }
         }
         Row {
@@ -63,6 +63,7 @@ ColumnLayout {
     }
     Card {
         spacing: 20
+        Code { Layout.fillWidth: true; visible: page.files && !!page.one.file; text: (page.one.file ?? "").split(/[\\/]/).slice(-3).join("/"); font.pixelSize: 12; color: Look.faint; wrapMode: Text.WrapAnywhere }
         Step {
             visible: page.files
             title: "The model"

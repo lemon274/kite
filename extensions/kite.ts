@@ -17,6 +17,8 @@ const elsewhere = process.env.KITE_URL?.replace(/\/+$/, "");
 const key = process.env.KITE_KEY || "kite"; // most need none, and pi insists on something
 const HERE = "http://127.0.0.1:8085/v1";
 
+let closed = false; // its models are known, but nothing answers for them now
+
 /** What `kite status --json` says, or nothing when Kite isn't here or isn't running. */
 function ask(signal?: AbortSignal): Promise<any> {
 	const words = ["status", "--json"];
@@ -71,6 +73,7 @@ async function find(signal?: AbortSignal) {
 		return data.filter(({ id }) => !id.includes("@")).map(({ id }) => entry(id, id));
 	}
 	const state = await ask(signal);
+	closed = state?.stays === false;
 	if (!state) return undefined;
 	return state.models
 		.filter((model: any) => !model.error)
@@ -102,6 +105,7 @@ export default async function (pi: ExtensionAPI) {
 		},
 	});
 	pi.on("session_start", (_, ctx) => {
+		if (closed && ctx.hasUI) return ctx.ui.notify("Kite isn't open. Open it to use its models.", "warning");
 		if (models?.length || !ctx.hasUI) return;
 		ctx.ui.notify(wrong ? wrong : models ? "Kite has no models yet. Open Kite and get one." : `Kite doesn't answer${elsewhere ? ` at ${elsewhere}` : ""}. Is it running?`, "warning");
 	});

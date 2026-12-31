@@ -7,6 +7,7 @@ import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 from world import GB, SOURCE, World, gguf, manager_module
 
@@ -835,6 +836,58 @@ class Getting(World):
         self.assertIn("is removed", await kite("remove", "new-3b:q8_0", "--here"))
         self.assertEqual(len(self.kite.desk.all), 1)
 
+    async def test_kite_is_only_there_while_it_is_open(self):
+        ending = asyncio.Event()
+        control = Control(self.kite, ending, while_open=True)
+        control.nobody = lambda seconds, usual=control.nobody: usual(seconds / 5)
+        await control.start()
+        self.addCleanup(control.server.close)
+
+        class Other:                                       # who talks to it, over a line that is only made up
+            transport = SimpleNamespace(get_write_buffer_size=lambda: 0)
+            write = close = lambda *_: None
+            is_closing = lambda _: False
+
+        async def comes(**wish):
+            line = asyncio.StreamReader()
+            line.feed_data(json.dumps({"do": "watch", **wish}).encode() + b"\n")
+            self.kite.spawn(control.serve(line, Other()))
+            await asyncio.sleep(0.05)
+            return line
+        self.assertFalse(self.kite.state()["stays"])
+        terminal = await comes()
+        self.assertFalse(self.kite.state()["stays"])
+        first, second = await comes(window=True), await comes(window=True)
+        self.assertTrue(self.kite.state()["stays"])
+        for one in (terminal, first):
+            one.feed_eof()
+        await asyncio.sleep(0.5)
+        self.assertEqual((ending.is_set(), self.kite.state()["stays"]), (False, True))      # one window is still open
+        second.feed_eof()
+        await self.until(lambda: not self.kite.stays)
+        again = await comes(window=True)                   # closed and opened at once
+        await asyncio.sleep(0.5)
+        self.assertFalse(ending.is_set())
+        again.set_exception(ConnectionResetError())        # it crashed
+        await asyncio.wait_for(ending.wait(), 3)
+
+    async def test_nobody_came(self):
+        ending = asyncio.Event()
+        control = Control(self.kite, ending, while_open=True)
+        control.nobody = lambda seconds, usual=control.nobody: usual(seconds / 100)
+        await control.start()
+        self.addCleanup(control.server.close)
+        await asyncio.wait_for(ending.wait(), 3)
+
+    async def test_what_was_removed_is_gone_when_kite_closes(self):
+        self.kite.desk.add("new-3b", "New 3B", [self.item("a/New-3B-GGUF", "New-3B-Q8_0.gguf")], None)
+        await self.done()
+        model = self.kite.model("new-3b")
+        await self.kite.remove(model)
+        self.assertTrue(model.path.exists())               # it could still be undone
+        await self.kite.stop()
+        self.assertFalse(model.path.exists())
+
     async def test_the_key_from_the_terminal(self):
         control = Control(self.kite)
         await control.start()
@@ -856,6 +909,11 @@ class Getting(World):
         said = await kite("status")
         self.assertRegex(said, r"(?m)^Memory\b")
         self.assertRegex(said, r"(?m)^Disk\b")
+        self.assertNotIn("once Kite is open", said)
+        self.kite.stays = False
+        self.assertIn("once Kite is open", await kite("status"))
+        self.assertIn("Kite isn't open", await kite("load", "tiny-thinker-1b"))
+        self.assertEqual(self.kite.running, {})
 
     async def test_the_file_that_was_shown_is_the_one_that_comes(self):
         def found(names, **more):

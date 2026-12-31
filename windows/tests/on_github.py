@@ -99,9 +99,21 @@ def real():
     said = kite("status")
     true("14.6 GB of 16.0 GB free" in said and "Privacy:" not in said, "it sees the card, and Windows will tell it before the PC sleeps")
 
-    step("A model from Hugging Face, with the official llama.cpp for NVIDIA cards")
-    kite("add", "bartowski/SmolLM2-135M-Instruct-GGUF", "--size=Q4_K_M", seconds=900)
+    true(wait(lambda: not programs("kite_windows")), "nothing of it runs while it isn't open")
     base = "http://127.0.0.1:8085/v1"
+
+    def opened():
+        kite("open")
+        true(wait(lambda: quiet(lambda: ask(base + "/models"))), "Kite is open")
+
+    def closed():
+        for pid in programs("'open'") + programs(" open"):
+            subprocess.run(["taskkill", "/pid", str(pid)], capture_output=True)      # as the cross in its corner does
+        true(wait(lambda: not programs("kite_windows") and not programs("llama-server.exe")), "closing it ends everything")
+
+    step("A model from Hugging Face, with the official llama.cpp for NVIDIA cards")
+    opened()
+    kite("add", "bartowski/SmolLM2-135M-Instruct-GGUF", "--size=Q4_K_M", seconds=900)
     name = json.loads(ask(base + "/models"))["data"][0]["id"]
     question = {"model": name, "messages": [{"role": "user", "content": "What is the capital of France?"}], "max_tokens": 24}
     answer = json.loads(ask(base + "/chat/completions", question))
@@ -139,10 +151,11 @@ def real():
     kite("open")
     time.sleep(3)
     true(len(programs("'open'")) + len(programs(" open")) == 1, "and only once")
-    for pid in programs("'open'") + programs(" open"):
-        subprocess.run(["taskkill", "/f", "/pid", str(pid)], capture_output=True)
+    kite("load", name)
+    closed()
 
     step("Other devices")
+    opened()
     kite("network", "on")
     rule = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule", "name=Kite"], capture_output=True, text=True).stdout
     print(rule)
@@ -158,7 +171,7 @@ def real():
     step("When something goes wrong")
     kite("load", name)
     true(programs("llama-server.exe"), "the model runs")
-    for pid in programs("['serve']"):
+    for pid in programs("['serve', '--while-open']"):
         subprocess.run(["taskkill", "/f", "/pid", str(pid)], capture_output=True)
     true(wait(lambda: not programs("llama-server.exe"), 10), "no model stays behind when the service is gone")
     true(wait(lambda: quiet(lambda: ask(base + "/models"))), "and the service comes back")
@@ -166,6 +179,7 @@ def real():
 
     step("Bringing it up to date, and removing it")
     kite("load", name)
+    closed()
     run("cmd.exe", "/d", "/c", SOURCE / "windows/Install Kite.cmd", "--quiet", seconds=300)
     kite("list")
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Kite") as key:

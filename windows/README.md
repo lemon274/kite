@@ -13,12 +13,13 @@ check without one is checked there, on every change: see the Actions page.
    from the internet; choose **More info**, then **Run anyway**.
 
 No administrator is needed. It gets a Python of its own and Qt, checks both, and
-puts Kite in the Start menu. Kite then starts by itself when you sign in. To
-update, do the same with a newer ZIP; Settings can look whether there is one. To remove it, use **Installed apps** in
-Windows' settings; models and settings stay.
+puts Kite in the Start menu. Kite runs while its window is open, and nothing of it
+after that. To update, close it and do the same with a newer ZIP; Settings can look
+whether there is one. To remove it, use **Installed apps** in Windows' settings;
+models and settings stay.
 
 In a new terminal the `kite` command works as in the main README. `kite stop`
-ends the service.
+ends what runs without a window, or after a crash.
 
 ## What is different
 

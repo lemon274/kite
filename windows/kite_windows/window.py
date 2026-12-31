@@ -27,7 +27,7 @@ class Kite(QObject):
     def __init__(self):
         super().__init__()
         self.paths = Paths()
-        self._state, self.waiting, self.count, self.tried = {}, {}, 0, False
+        self._state, self.waiting, self.count, self.tries = {}, {}, 0, 0
         self.size_file = self.paths.config / "text-size"
         try:
             self.size = min(200, max(60, int(self.size_file.read_text())))
@@ -36,7 +36,7 @@ class Kite(QObject):
         self.again = QTimer(self, singleShot=True)
         self.again.timeout.connect(self.open)
         self.line = QLocalSocket(self)
-        self.line.connected.connect(lambda: self.send({"do": "watch"}))
+        self.line.connected.connect(self.there)
         self.line.readyRead.connect(self.read)
         self.line.disconnected.connect(self.lost)
         self.line.errorOccurred.connect(self.lost)
@@ -46,6 +46,10 @@ class Kite(QObject):
             self._state = json.loads(Path(file).read_text(encoding="utf-8"))
             return self.stateChanged.emit()
         self.line.connectToServer(self.paths.control)
+
+    def there(self):
+        self.tries = 60                  # whoever stops it now means it
+        self.send({"do": "watch", "window": True})
 
     def close(self):
         """Before the window goes: nothing may call into it after that."""
@@ -110,9 +114,10 @@ class Kite(QObject):
         if self._state:
             self._state = {}
             self.stateChanged.emit()
-        if not self.tried and not os.environ.get("KITE_ROOT"):
+        # More than once, as the service of a window that was just closed may still be leaving.
+        if self.tries % 10 == 0 and self.tries < 60 and not os.environ.get("KITE_ROOT"):
             start("background")
-        self.tried = True
+        self.tries += 1
         self.again.start(300)
 
 
