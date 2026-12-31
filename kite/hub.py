@@ -104,8 +104,29 @@ def files(repo):
         sizes.append({"label": label, "stem": stem, "files": sorted(parts, key=lambda part: part["path"]), "bytes": sum(part["size"] for part in parts), "bits": bits(label)})
     sizes.sort(key=lambda size: -size["bytes"])
     facts = info.get("gguf") or {}
-    return {"repo": info.get("id", repo), "commit": info.get("sha", ""), "kind": facts.get("architecture", ""), "longest": facts.get("context_length", 0), "weights": int(facts.get("total") or 0),
+    return {"repo": info.get("id", repo), "commit": info.get("sha", ""), "base": base_of(info), "kind": facts.get("architecture", ""), "longest": facts.get("context_length", 0), "weights": int(facts.get("total") or 0),
             "sizes": sizes, "pictures": sorted(pictures, key=lambda file: file["size"]), "gated": bool(info.get("gated"))}
+
+
+def base_of(info):
+    """The model these files were made from, by the one who first made it."""
+    base = (info.get("cardData") or {}).get("base_model") or ""
+    base = base[0] if isinstance(base, list) and base else base
+    return base if isinstance(base, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", base) else ""
+
+
+def recommended(repo, base=""):
+    """How its maker says a model should pick its words, from generation_config.json, and where that is."""
+    for one in dict.fromkeys(filter(None, (base, repo))):
+        try:
+            found = get_json(link(one, "", "generation_config.json"), 10)
+        except Offline:
+            raise
+        except Problem:                          # it has none, or it is behind a sign-in
+            continue
+        if isinstance(found, dict) and (values := {key: found[key] for key in ("temperature", "top_p", "top_k", "min_p", "repetition_penalty") if isinstance(found.get(key), (int, float))}):
+            return {"from": one, "values": values}
+    return {"from": "", "values": {}}
 
 
 def quantised(repo):

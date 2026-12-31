@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import PORT, VERSION, addons, engines, fits, getting, hub, memory, network, sandbox, update
+from . import PORT, VERSION, addons, engines, fits, getting, hub, memory, network, sampling, sandbox, update
 from .addons import Git, Release
 from .card import Card, program
 from .common import Paths, Problem, gb, read_json, told, where, write_json
@@ -37,9 +37,9 @@ class Manager:
         self.paths.make()
         self.port = port or int(os.environ.get("KITE_PORT", PORT))
         saved = read_json(self.paths.settings, {})
-        self.settings = {"quiet": "15", "folders": [], "free_card": False, "network": False, "key": "", "look": "", "origins": [], "models": {}, "engines": {}, "before": {}, "last": ""}
+        self.settings = {"quiet": "15", "folders": [], "free_card": False, "network": False, "key": "", "look": "", "origins": [], "models": {}, "sampling": {}, "engines": {}, "before": {}, "last": ""}
         self.settings.update({key: value for key, value in saved.items() if key in self.settings and isinstance(value, type(self.settings[key]))})
-        self.facts = {"speeds": {}, "loads": {}, **read_json(self.paths.data / "facts.json", {})}
+        self.facts = {"speeds": {}, "loads": {}, "makers": {}, **read_json(self.paths.data / "facts.json", {})}
         self.kite, self.report = addons.load(self.paths, self.paths.run / "loading-addon")
         self.library, self.card = Library(self._folders()), card or Card()
         self.running, self.count, self.turn = {}, 0, asyncio.Lock()
@@ -470,7 +470,8 @@ class Manager:
         settings = self.settings_of(model, one.engine)
         labels = addons.chosen_for(model, settings, self.saved(model), chosen)
         self.changed()
-        return {"engine": one.number, "socket": f"/run/kite/{one.folder.name}/e.sock", "settings": {one.id: labels[one.key] for one in settings if one.request}}
+        return {"engine": one.number, "socket": f"/run/kite/{one.folder.name}/e.sock", "settings": {one.id: labels[one.key] for one in settings if one.request},
+                "sampling": self._sampling(model, one.engine, settings, labels)}
 
     @staticmethod
     def _not_yet(one):
@@ -817,8 +818,75 @@ class Manager:
 
     # -------------------------------------------------------------- the user
 
+    def _sampling(self, model, engine, settings, labels):
+        """What each request gets that doesn't say it itself: the user's own values first, and the maker's as far as the engine doesn't know them."""
+        takes = [key for key in sampling.VALUES if engine.sampling is None or key in engine.sampling]
+        makers, carried = sampling.makers(self.kite, model, labels, addons.arguments(self.kite, model, settings, labels), self._looked_up(model).get("values", {}))
+        own = sampling.good(self.settings["sampling"].get(model.id) or {})
+        return {"takes": takes, "makers": makers, "own": {key: own[key] for key in takes if key in own}, "carried": {key: carried[key] for key in takes if key in carried}}
+
+    def _from(self, model):
+        """Where on Hugging Face its file comes from: (repository, the model it was made from). The names of the
+        user's own folders are nobody's business, so for a file in one of those only what the file itself says."""
+        repo = "/".join(model.path.parent.parts[-2:]) if model.path.is_relative_to(self.paths.models) else ""
+        base = re.search(r"huggingface\.co/([\w.-]+/[\w.-]+)", str(model.meta.get("general.base_model.0.repo_url", "")))
+        return repo if re.fullmatch(r"[\w.-]+/[\w.-]+", repo) else "", base[1] if base else ""
+
+    def _supported(self, kind):
+        """One that Kite itself suggests. Its add-on has all its maker's values, so nothing has to be looked up."""
+        return any(kind == one.kind for one in self.kite.suggestions)
+
+    def _looked_up(self, model):
+        if self._supported(model.kind):
+            return {}
+        found = self.facts["makers"].get(self._from(model)[0] or model.id)
+        return found if isinstance(found, dict) and isinstance(found.get("values"), dict) else {}
+
+    async def makers_values(self, model):
+        """For a model from before Kite asked for them, or that the user put here."""
+        repo, base = self._from(model)
+        if repo and not base:
+            try:
+                base = (await asyncio.to_thread(hub.files, repo))["base"]
+            except hub.Offline:
+                raise
+            except Problem:                      # a folder of the user's own, by the look of it
+                pass
+        found = await asyncio.to_thread(hub.recommended, repo, base) if repo or base else {"from": "", "values": {}}
+        self.facts["makers"][repo or model.id] = found
+        self._save_facts()
+        self.changed()
+        if not sampling.good(found["values"]):
+            raise Problem(f"Hugging Face has no such values for {model.title}, so it goes on with llama.cpp's usual ones.", 404)
+
+    async def _learn(self, repo, base):
+        """With each download. It is no reason for that one to fail."""
+        try:
+            self.facts["makers"][repo] = await asyncio.to_thread(hub.recommended, repo, base)
+            self._save_facts()
+            self.changed()
+        except (Problem, OSError):
+            pass
+
+    def _set_sampling(self, model, key, value):
+        """One of the values, or with "sampling" all of them. An empty one is the maker's again. It counts from the next request."""
+        own = dict(self.settings["sampling"].get(model.id) or {})
+        if value.strip().lower() in ("", "default"):
+            own = {} if key == "sampling" else {name: kept for name, kept in own.items() if name != key}
+        elif key == "sampling":
+            raise Problem("Say which one: " + ", ".join(sampling.VALUES) + ".", 400)
+        else:
+            own[key] = sampling.number(key, value)
+        self.settings["sampling"].pop(model.id, None)
+        if own:
+            self.settings["sampling"][model.id] = own
+        self.save()
+        self.changed()
+
     async def set(self, model, key, label):
         """A setting. Those the engine starts with reload the model, after the reply under way."""
+        if key == "sampling" or key in sampling.VALUES:
+            return self._set_sampling(model, key, label)
         if key == "engine":
             return await self._set_engine(model, label)
         one = next((one for one in self.settings_of(model) if one.key == key), None)
@@ -902,7 +970,10 @@ class Manager:
         size = found["sizes"][index]
         engine = self.engine_for(found["kind"])
         name = found.get("name") or re.sub(r"[\s_]+", "-", found["title"].lower())
-        return self.desk.add(name, found["title"], size["items"], None if self.build_of(engine) else engine.key)
+        one = self.desk.add(name, found["title"], size["items"], None if self.build_of(engine) else engine.key)
+        if not self._supported(found["kind"]):
+            self.spawn(self._learn(size["items"][0]["repo"], size.get("base", "")))
+        return one
 
     async def get_engine(self, model):
         for engine in (self.engine_of(model), self.engine_chosen(model)):
@@ -966,6 +1037,7 @@ class Manager:
                     pass                         # its page offers to get it
             await self.desk.cancel(one)
         self.settings["models"].pop(model.id, None)
+        self.settings["sampling"].pop(model.id, None)
         for facts in self.facts.values():
             facts.pop(model.id, None)
         self.save()
@@ -1314,13 +1386,18 @@ class Manager:
         if len(choice) > 1 and settings:
             rows.append(self._engine_row(choice, wanted, labels, speeds))
         measured = next((row["speed"] for row in reversed(speeds) if row["with"] == labels), None)
+        picks = None
+        if not error:
+            of = self._sampling(model, engine, settings, labels)
+            picks = {"from": self._looked_up(model).get("from", "") if of["carried"] else "", "known": bool(of["makers"]), "asked": bool(self._looked_up(model)),
+                     "values": [{"key": key, "title": one.title, "help": one.help, "maker": f"{of['makers'].get(key, one.usual):g}", "own": f"{of['own'][key]:g}" if key in of["own"] else ""} for key in of["takes"] for one in [sampling.VALUES[key]]]}
         return {
             "id": model.id, "name": model.name, "also": model.also, "title": model.title, "maker": model.maker, "scale": model.scale, "size": model.size, "bytes": model.bytes, "text": gb(model.bytes), "on_disk": model.table, "mixture": bool(model.fact("expert_count", 0)), "file": str(model.path),
             "state": state, "quiet_in": round(run.quiet.when() - self.loop.time()) if run and run.quiet else None, "note": self.notes.get(model.id, ""),
             "loading_for": round(time.monotonic() - run.started) if run and run.state == "starting" else 0, "loads_in": self.facts["loads"].get(model.id, 0),
             "last": self.speeds.get(model.id), "live": self.live.get(run.number) if run else None, "measured": measured,
             "busy": run.busy if run and not run.measuring else 0, "used": self.used.get(model.id), "leaves": self._would_go(model, need) if state == "off" else [],
-            "settings": rows, "running": run.chosen if run else None,
+            "settings": rows, "sampling": picks, "running": run.chosen if run else None,
             "need": need, "spread": spread, "short": max(0, need["least"] - free) if self.card.total else 0, "spill": spill, "on_card": run.on_card if run else 0,
             "engine": {"title": engine.title, "version": build.version if build else "", "ready": bool(build), "made": isinstance(engine.source, Git),
                        "chosen": wanted.title, "here": len([one for one in choice if self.build_of(one)]),

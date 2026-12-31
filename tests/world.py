@@ -15,7 +15,7 @@ from pathlib import Path
 SOURCE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SOURCE))
 
-from kite import manager as manager_module  # noqa: E402
+from kite import hub, manager as manager_module  # noqa: E402
 from kite.common import Paths, write_json  # noqa: E402
 from kite.manager import Manager  # noqa: E402
 
@@ -165,6 +165,9 @@ class World(unittest.IsolatedAsyncioTestCase):
             (folder / "llama-server").write_text(ENGINE)
             (folder / "llama-server").chmod(0o755)
             write_json(folder / "kite.json", {"version": version, "program": "llama-server", "kinds": kinds, "flags": []})
+        for name in ("recommended", "files"):        # no test asks Hugging Face
+            self.addCleanup(setattr, hub, name, getattr(hub, name))
+        hub.recommended = lambda repo, base="": {"from": "", "values": {}}
         self.card = FakeCard()
         self.kite = Manager(self.paths, free_port(), self.card)
         self.card.manager = self.kite

@@ -114,7 +114,7 @@ class Control:
     async def do(self, wish):
         manager, what = self.manager, wish.get("do")
         model = manager.model(str(wish["model"])) if wish.get("model") else None
-        if what in ("load", "measure", "compare", "set", "remove", "engine") and not model:
+        if what in ("load", "measure", "compare", "set", "remove", "engine", "makers") and not model:
             raise Problem("Which model?", 400)
         if what == "state":
             await manager.scan()
@@ -134,6 +134,8 @@ class Control:
             return {"titles": [one.model.title for one in gone], "freed": gb(sum(one.on_card for one in gone)) if gone else ""}
         if what == "set":
             return await manager.set(model, str(wish.get("key")), str(wish.get("value")))
+        if what == "makers":
+            return await manager.makers_values(model)
         if what == "measure":
             return {"speed": round(await manager.measure(model), 1)}
         if what == "compare":

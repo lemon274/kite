@@ -210,8 +210,9 @@ ColumnLayout {
                 return all + (page.there ? "" : " It fits.");
             }
         }
-        Link { text: page.more ? "Less" : "More"; onClicked: page.more = !page.more }
+        Link { text: page.more ? "Hide advanced" : "Advanced"; onClicked: page.more = !page.more }
         Stable { id: rare; from: page.more ? page.moreKeys : [] }
+        Sampling { visible: page.more && !!page.model.sampling; Layout.fillWidth: true; picks: page.model.sampling ?? null; modelId: page.model.id ?? "" }
         Repeater {
             model: rare.list
             SettingRow { required property string modelData; Layout.fillWidth: true; setting: page.setting(modelData); modelId: page.model.id ?? ""; loaded: page.there; spread: !!page.model.spread }

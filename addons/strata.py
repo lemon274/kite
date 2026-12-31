@@ -15,7 +15,7 @@ def setup(kite):
         return Release("Niko1221/Strata", "v0.2.47", ["strata-control-0.1.99-linux-x86_64.tar.gz", f"strata-{engine}-0.1.99-linux-x86_64-cuda-cuda13.tar.gz"],
                        program="python/bin/python3", whole=True)
 
-    kite.engine("strata", "Strata", files("nemochonk"), kinds=["nemochonk"], command=command, llama=False, instead=True, spread=True,
+    kite.engine("strata", "Strata", files("nemochonk"), kinds=["nemochonk"], command=command, llama=False, instead=True, spread=True, sampling=["temperature", "top_p", "top_k", "min_p"],
                 note="Made for models like this one, and much quicker at long texts. It can't look at pictures", size="720 MB")
 
     # It took 5.7 GB besides the experts, of which 1.3 GB is what it makes of the model at each start.

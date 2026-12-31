@@ -5,6 +5,7 @@ they don't fit on the card; see "experts" and the table in llama.py."""
 from kite.addons import take_effort, template
 
 KINDS = ["qwen4exp"]
+QUICK = {"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5}      # Qwen's own values for answers without thinking
 LEVELS = {"Off": "off", "Short": "low", "Long": "high", "Longest": "xhigh"}
 REPO = "unsloth/Qwen4-35B-A3B-GGUF"
 
@@ -23,6 +24,8 @@ def setup(kite):
 
     # Qwen's own values, for when it thinks; see think() for the others.
     kite.flags(KINDS, lambda model, chosen: {"--temp": 1.0, "--top-p": 0.95, "--top-k": 20, "--min-p": 0})
+
+    kite.sampling(KINDS, lambda model, chosen: QUICK if chosen.get("thinking") == "Off" else {})
 
     # Ten of its forty layers look back over the chat, each with a small index; the others keep one short summary.
     kite.memory(KINDS, lambda model, chosen, tokens: tokens * 10 * (1024 + 256) * 2 + (64 << 20))
@@ -48,6 +51,6 @@ def think(level, request):
     if level != "off":
         return template(body, enable_thinking=True, reasoning_effort=level)
     template(body, enable_thinking=False)
-    for name, value in {"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5}.items():    # Qwen's own, for quick answers
+    for name, value in QUICK.items():
         if body.get(name) is None:
             body[name] = value

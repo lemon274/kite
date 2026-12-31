@@ -50,6 +50,7 @@ class Engine:
     spread: bool = False      # keeps a model's experts in normal memory by itself, and the busy ones on the card
     beside: int = 6 << 30     # and what has to be free of normal memory besides them, so the PC goes on as usual
     pictures: bool = False    # it can look at them, for one that isn't llama.cpp
+    sampling: list = None     # of temperature and the like, those it takes; None: all of them
     note: str = ""            # what choosing it brings
     size: str = ""            # of the download, said until it is here
 
@@ -67,7 +68,7 @@ class Setting:
     args: Callable = None     # (value, model) -> {"--option": value} when it starts
     request: Callable = None  # (value, request) on every request
     engine: str = "llama"     # "llama" for any llama.cpp, an engine's key, or None for all
-    more: bool = False        # out of sight, under More
+    more: bool = False        # out of sight, under Advanced
     names: bool = False       # list model@choice for apps that only offer a list
     offers: Callable = None   # (value, model) -> False hides a choice for this model
     addon: str = ""
@@ -112,7 +113,7 @@ class Kite:
     addon = ""
 
     def __init__(self):
-        self.engines, self.settings, self.flag_makers, self.memories = [], [], [], []
+        self.engines, self.settings, self.flag_makers, self.memories, self.advisers = [], [], [], [], []
         self.hooks, self.suggestions, self.neighbours = [], [], []
         self.wrong = {}           # add-on -> the error one of its functions made
 
@@ -155,6 +156,12 @@ class Kite:
         """Options a kind of model always starts with: make(model, chosen) -> {"--option": value}."""
         functions("flags", make=make)
         self.flag_makers.append((texts(kinds), make, self.addon))
+
+    def sampling(self, kinds, advise):
+        """What the maker advises for picking words, where that depends on the choices: advise(model, chosen)
+        -> {"temperature": value}. It is shown in the window; what always holds goes in flags()."""
+        functions("sampling", advise=advise)
+        self.advisers.append((texts(kinds), advise, self.addon))
 
     def memory(self, kinds, count):
         """The size of the chat on the card: count(model, chosen, tokens) -> bytes."""
@@ -202,7 +209,7 @@ def texts(some):
     return None if some is None else [some] if isinstance(some, str) else [str(one) for one in some]
 
 
-LISTS = ("engines", "settings", "flag_makers", "memories", "hooks", "suggestions", "neighbours")
+LISTS = ("engines", "settings", "flag_makers", "memories", "advisers", "hooks", "suggestions", "neighbours")
 
 
 def load(paths, guard=None, without=()):
@@ -383,6 +390,18 @@ def template(body, **values):
     """Switches for the model's chat template; the app's own win."""
     own = body.get("chat_template_kwargs")
     body["chat_template_kwargs"] = {**values, **(own if isinstance(own, dict) else {})}
+
+
+def advice(kite, model, chosen):
+    """What add-ons say about picking words, with these choices."""
+    found = {}
+    for kinds, advise, addon in kite.advisers:
+        if kinds is None or model.kind in kinds:
+            try:
+                found.update(advise(model, chosen) or {})
+            except Exception as problem:
+                kite.wrong[addon] = told(problem)
+    return found
 
 
 def chat_size(kite, model, chosen, tokens):

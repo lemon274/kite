@@ -16,7 +16,7 @@ import socket
 import sys
 import time
 
-from . import addons, http1, models, network
+from . import addons, http1, models, network, sampling
 from .common import Paths, Problem, where
 
 ENGINE = {"/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/messages", "/v1/embeddings", "/v1/rerank", "/v1/infill",
@@ -320,10 +320,15 @@ class Door:
         number, ended, started = self.count, False, time.monotonic()
         try:
             if request.body is not None:
+                writes, given = request.path.split("?")[0] in sampling.WRITES, grant.get("sampling") or {}
+                if writes:                       # the user's come before what an add-on would put in
+                    changed = sampling.fill(request.body, given.get("own", {})) or changed
                 for id_, label in grant["settings"].items():
                     one = self.by_id.get(id_)
                     if one and one.request and label in one.choices and one.request not in self.off:
                         changed = await self.hook(one.request, request, one.choices[label]) or changed
+                if writes:
+                    changed = sampling.fill(request.body, given.get("carried", {})) or changed
                 raw = json.dumps(request.body).encode() if changed else raw
             from_engine, to_engine = await asyncio.open_unix_connection(grant["socket"], limit=1 << 20)
 

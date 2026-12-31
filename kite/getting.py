@@ -348,7 +348,7 @@ def look(text, kite, pc):
     return {"title": hub.nice_name(found["repo"]), "missing": missing, "by": found["repo"].split("/")[0], "repo": found["repo"], "kind": found["kind"], "best": choice, "mixture": fits.mixture(meta),
             "sizes": [{"title": size["label"], "bits": size["bits"], "note": note_for(size, None if fit[i] else room), "fit": fit[i], "file": size["files"][0]["path"], "bytes": size["bytes"],
                        **about(found["repo"], size["files"][0]["path"], size["bytes"], found.get("weights", 0)),
-                       "items": [item(found["repo"], found["commit"], file) for file in size["files"] + pictures]} for i, size in enumerate(sizes)]}
+                       "base": found.get("base", ""), "items": [item(found["repo"], found["commit"], file) for file in size["files"] + pictures]} for i, size in enumerate(sizes)]}
 
 
 def fitting(sizes, room):
@@ -402,7 +402,7 @@ def suggested(one, kite, pc):
         items = main + those(one.extra)
         repo, file, bytes_ = main[0]["repo"], main[0]["name"], sum(part["size"] for part in main)
         there.append((bytes_, one.tables[i]))
-        sizes.append({"title": title, "note": note, "file": file, "bytes": bytes_, "items": items, **about(repo, file, bytes_, known[repo].get("weights", 0))})
+        sizes.append({"title": title, "note": note, "file": file, "bytes": bytes_, "base": known[repo].get("base", ""), "items": items, **about(repo, file, bytes_, known[repo].get("weights", 0))})
     if not sizes:
         raise gone
     fit, best = advised(one, kite, pc, there)

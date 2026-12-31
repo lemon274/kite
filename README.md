@@ -84,9 +84,10 @@ What `setup(kite)` can call:
 
 | | |
 |---|---|
-| `kite.setting(key, title, choices, ...)` | A choice for each model. `args(value, model)` gives options for the engine, or nothing, and changing it reloads the model. `request(value, request)` changes each request, without a reload. `models` says which models have it, `more=True` puts it under More, `names=True` lists `model@choice` for apps, `table` adds rows that compare the choices. |
+| `kite.setting(key, title, choices, ...)` | A choice for each model. `args(value, model)` gives options for the engine, or nothing, and changing it reloads the model. `request(value, request)` changes each request, without a reload. `models` says which models have it, `more=True` puts it under Advanced, `names=True` lists `model@choice` for apps, `table` adds rows that compare the choices. |
 | `kite.engine(key, title, source, kinds)` | A program that runs models: `Release(...)` for ready-made files on GitHub, `Git(...)` for one to build. With `instead=True` it stands beside the usual engine, for whoever chooses it. `command(model, socket, flags)` is for a program that isn't llama.cpp, as in `addons/strata.py`. |
 | `kite.flags(kinds, make)` | Options a kind of model always starts with. |
+| `kite.sampling(kinds, advise)` | The temperature and the like that the maker advises, when that depends on the choices. |
 | `kite.memory(kinds, count)` | How much of the card a chat takes, when Kite's own sum isn't right for it. |
 | `kite.on_request(look)` | Sees each request, and may change `request.body`, also the model's name in it. |
 | `kite.suggest(name, title, ...)` | A model on the first screen. With `facts`, some of what its file says of itself, Kite tells whether it fits the PC. |
@@ -113,6 +114,21 @@ If this PC's firewall (ufw) is in the way, Settings shows the command that opens
 In Home Assistant, add the **llama.cpp** integration and give it that address, and
 the key if there is one.
 
+## Temperature and the like
+
+Each model picks its words the way its maker advises, so there is nothing to set.
+For the models Kite suggests those values are built in. For any other they come from
+the model's file, or from its maker's `generation_config.json` on Hugging Face, which
+Kite reads when you get the model.
+
+To choose for yourself, open **Advanced** on the model's page: temperature, Top P,
+Top K, Min P, repeat penalty and presence penalty. An empty field is the maker's
+value. In a terminal it is `kite set qwen4 temperature 0.6`, and `default` instead of
+a number goes back. A change counts from the next message, without loading the model
+again. An app that sends its own values keeps those.
+With llama.cpp, apps that speak Anthropic's way, such as Claude Code, get only the first
+three: it doesn't read the others there.
+
 ## Models larger than the card
 
 A model of many small experts, such as NemoChonk, needs only a few of them for
@@ -126,13 +142,13 @@ context there is room for. Kite works that out from the first bytes of the file 
 from what is free now, so closing other programs can change it.
 
 It holds on to that normal memory only when 10 GB stays free for other programs.
-More, Normal memory changes that.
+Advanced, Normal memory changes that.
 
 Qwen4 comes in two files. The second is a table of word pairs, 11 to 20 GB, of which
 each word needs a few rows. It stays on the disk, so it takes no memory, and Kite
 doesn't hold on to normal memory for such a model. That goes for any model with such
 a table. Some, and Qwen4 is one, also have a small part that guesses the next words.
-More, Write ahead turns it on. That is for models that fit on the card as a whole: for
+Advanced, Write ahead turns it on. That is for models that fit on the card as a whole: for
 one that is partly in normal memory it was no faster here, or slower.
 
 | Qwen4 35B | for a card of | and normal memory of | download | wrote here, tokens/s |
