@@ -3,6 +3,11 @@
 Each release has its part here, and what starts with a dash is also shown in
 Kite's Settings. The number is the one in `kite/__init__.py`.
 
+## 1.6
+
+- Temperature, Top P, Top K, Min P and the penalties can be set for each model, under Advanced. They count from the next message.
+- Without that, each model uses the values its maker advises: built in for the models Kite suggests, and from Hugging Face for any other.
+
 ## 1.5
 
 - Each size of a model says whether it fits this PC: if it does, just does, runs slowly or is too large, and how much context there is room for.

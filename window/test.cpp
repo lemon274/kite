@@ -140,12 +140,12 @@ private slots:
     void nothingRunsOutOfTheWindow() {
         QFETCH(QString, name);
         QFETCH(QString, page);
-        open(name, 1080, 4000);                         // so that More can be reached
+        open(name, 1080, 4000);                         // so that Advanced can be reached
         if (!page.isEmpty())
             window->setProperty("open", page);
-        if (find("More")) {
-            click("More");
-            QVERIFY(find("Less"));
+        if (find("Advanced")) {
+            click("Advanced");
+            QVERIFY(find("Hide advanced"));
         }
         for (int width : {1080, 760, 420, 640, 1500, 1920, 515}) {   // wide to narrow is the way it broke
             resize(width, 700);
@@ -467,6 +467,47 @@ private slots:
         QVERIFY(says("Installing 1.2. That can take a minute, and then Kite opens again by itself."));
     }
 
+    void samplingIsThereForWhoLooksForIt() {
+        open("ready", 1080, 3000);
+        QVariantMap next = state("ready");
+        QVariantList models = next["models"].toList();
+        auto with = [&](const QString &own) {
+            for (QVariant &one : models) {
+                QVariantMap model = one.toMap();
+                model["sampling"] = QVariantMap{{"from", "a/b"}, {"known", true}, {"asked", true}, {"values", QVariantList{QVariantMap{{"key", "temperature"}, {"title", "Temperature"}, {"help", "Low"}, {"maker", "1"}, {"own", own}}, QVariantMap{{"key", "top_p"}, {"title", "Top P"}, {"help", "High"}, {"maker", "0.95"}, {"own", ""}}}}};
+                one = model;
+            }
+            next["models"] = models;
+            kite->show(next);
+        };
+        with("");
+        window->setProperty("open", models[0].toMap()["id"]);
+        QTest::qWait(30);
+        QVERIFY(!says("Temperature"));
+        click("Advanced");
+        QTest::qWait(60);
+        QVERIFY(says("Temperature") && says("Top P") && says("0.95") && !says("Go back to all of the maker's values"));
+        QQuickItem *field = nullptr;
+        each(window->contentItem(), [&](QQuickItem *item) { if (item->property("placeholderText").toString() == "1") field = item; });
+        QVERIFY(field);
+        field->forceActiveFocus();
+        for (char key : {'0', '.', '3'})
+            QTest::keyClick(window, key);
+        with("");                                       // the state comes all the time, and typing goes on
+        QVERIFY(field->hasActiveFocus());
+        QCOMPARE(field->property("text").toString(), "0.3");
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(kite->asked.last()["key"].toString(), "temperature");
+        QCOMPARE(kite->asked.last()["value"].toString(), "0.3");
+        QMetaObject::invokeMethod(window->contentItem(), "forceActiveFocus");
+        with("0.3");
+        QCOMPARE(field->property("text").toString(), "0.3");
+        click("Go back to all of the maker's values");
+        QCOMPARE(kite->asked.last()["key"].toString(), "sampling");
+        with("");
+        QCOMPARE(field->property("text").toString(), "");
+    }
+
     void aClickNeverMovesThePage() {
         // A button that is off while it is at work gives up the focus, and gets it back.
         for (int at = 0; at < 2; ++at) {
@@ -534,7 +575,7 @@ private slots:
 
     void everyChoiceCanBeSeen() {
         open("long", 1080, 4000);
-        click("More");
+        click("Advanced");
         const QVariantList settings = state("long")["models"].toList()[0].toMap()["settings"].toList();
         for (int width : {1080, 760, 420, 380, 640, 1920}) {
             resize(width, 4000);

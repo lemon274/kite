@@ -20,7 +20,9 @@ kite unload              take it off again
 kite speed NAME          measure how fast it writes; --engines on each engine it has here
 kite add WHAT            get a model: dory-2.0, glimmer-1.5 or a Hugging Face link
 kite remove NAME         delete a model's file, or cancel getting it
-kite set NAME KEY VALUE  change a setting, as in: kite set dory-2.0 loops 4
+kite set NAME KEY VALUE  change a setting, as in: kite set dory-2.0 loops 4;
+                         also temperature, top_p, top_k, min_p, repeat_penalty and
+                         presence_penalty, where "default" is the maker's value
 kite network on          let other devices use Kite; off stops it
 kite network key         have them give a key, or a new one; no-key stops that
 kite status              what is going on (--json for everything)
