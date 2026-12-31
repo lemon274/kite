@@ -38,6 +38,15 @@ jobs:
         if: always()
         with: {name: window, path: "D:/shots/*", if-no-files-found: ignore}
 
+  strata:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.14"}
+      - run: python -B -X utf8 windows/tests/strata.py D:/strata
+
   dory:
     runs-on: windows-2025
     timeout-minutes: 180

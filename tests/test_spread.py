@@ -153,9 +153,6 @@ def setup(kite):
 """
 
 
-STRATA = [] if os.name == "nt" else ["Strata"]        # its files are Linux'
-
-
 class Engines(World):
     """One model, two programs that can run it."""
     models = ("large", "small")
@@ -184,7 +181,7 @@ class Engines(World):
     async def test_the_usual_one_until_the_user_chooses(self):
         self.comes()
         self.assertIn("--moe-cache-fit", (await self.chat("nemochonk"))[1]["flags"])
-        self.assertEqual((self.row()["value"], [one["label"] for one in self.row()["choices"]]), ("llama.cpp", ["llama.cpp", *STRATA, "Quick"]))
+        self.assertEqual((self.row()["value"], [one["label"] for one in self.row()["choices"]]), ("llama.cpp", ["llama.cpp", "Strata", "Quick"]))
         self.assertFalse([one for one in self.kite._model(self.kite.model("tiny-thinker-1b"))["settings"] if one["key"] == "engine"])
 
     async def test_changing_over_and_back(self):
@@ -257,10 +254,9 @@ class Engines(World):
 
     async def test_comparing(self):
         self.comes()
-        none = ["–"] * len(STRATA)
         self.assertEqual(await self.kite.compare(self.model()), {"llama.cpp": 50.5, "Quick": 50.5})
         self.assertEqual(len(self.kite.running), 0)                   # as it was before
-        self.assertEqual(self.row()["table"], [["Writes here", "50 tokens/s", *none, "50 tokens/s"], ["Reads here", "200 tokens/s", *none, "200 tokens/s"]])
+        self.assertEqual(self.row()["table"], [["Writes here", "50 tokens/s", "–", "50 tokens/s"], ["Reads here", "200 tokens/s", "–", "200 tokens/s"]])
         self.assertEqual((self.row()["value"], self.kite._model(self.model())["measured"]), ("llama.cpp", 50.5))
         await self.chat("nemochonk")
         await self.kite.compare(self.model())
@@ -294,9 +290,8 @@ class Engines(World):
         labels = self.kite.plan(self.model())[1]
         self.kite.facts["speeds"][self.model().id] = [{"with": {key: label for key, label in labels.items() if key != "engine"}, "speed": 61.5}]
         self.assertEqual(self.kite._model(self.model())["measured"], 61.5)
-        self.assertEqual(self.row()["table"], [["Writes here", "62 tokens/s", *["–"] * len(STRATA), "–"]])
+        self.assertEqual(self.row()["table"], [["Writes here", "62 tokens/s", "–", "–"]])
 
-    @unittest.skipUnless(STRATA, "Strata only comes for Linux here")
     async def test_a_file_of_an_add_on_is_shown_to_the_engine(self):
         """Strata's own way in: a small program beside the add-on."""
         engine = self.kite.engine_by_key("strata")

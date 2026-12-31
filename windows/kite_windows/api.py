@@ -14,6 +14,8 @@ kernel.CloseHandle.argtypes = [HANDLE]
 kernel.GetCurrentProcess.restype = HANDLE
 kernel.CreateJobObjectW.restype, kernel.CreateJobObjectW.argtypes = HANDLE, [LPVOID, LPCWSTR]
 kernel.SetInformationJobObject.argtypes = [HANDLE, c_int, LPVOID, DWORD]
+kernel.TerminateJobObject.argtypes = [HANDLE, UINT]
+kernel.QueryInformationJobObject.argtypes = [HANDLE, c_int, LPVOID, DWORD, LPVOID]
 kernel.AssignProcessToJobObject.argtypes = [HANDLE, HANDLE]
 kernel.QueryFullProcessImageNameW.argtypes = [HANDLE, DWORD, c_wchar_p, POINTER(DWORD)]
 kernel.CreateFileW.restype, kernel.CreateFileW.argtypes = HANDLE, [LPCWSTR, DWORD, DWORD, LPVOID, DWORD, DWORD, HANDLE]
@@ -48,6 +50,21 @@ class Job:
             return bool(kernel.AssignProcessToJobObject(self.handle, one))
         finally:
             kernel.CloseHandle(one)
+
+    def pids(self):
+        """All that runs in it now."""
+        room = (c_size_t * 512)()                 # two DWORDs with how many there are, and then the numbers
+        if not self.handle or not kernel.QueryInformationJobObject(self.handle, 3, byref(room), sizeof(room), None):
+            return set()
+        return set(room[1:1 + (room[0] >> 32)])
+
+    def end(self, seconds=10):
+        """Ends all of it, and returns when it is gone and has given its memory back."""
+        kernel.TerminateJobObject(self.handle, 1)
+        until = time.monotonic() + seconds
+        while self.pids() and time.monotonic() < until:
+            time.sleep(0.02)
+        self.close()
 
     def close(self):
         if self.handle:

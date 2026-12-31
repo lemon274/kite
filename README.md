@@ -134,7 +134,7 @@ With a card of 16 GB and 64 GB of normal memory:
 | looks at pictures | yes | no |
 | normal memory | does with less | needs about 34 GB free |
 
-Strata is only here on Linux for now. For models that fit on the card as a whole
+On Windows, Strata has not been tried on a PC with a card yet. For models that fit on the card as a whole
 llama.cpp was as fast or faster, so Kite offers it for this one only.
 
 ## Nothing is saved

@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import subprocess
+import tarfile
 import tempfile
 import time
 import unittest
@@ -34,14 +35,16 @@ class Pieces(unittest.TestCase):
         self.assertEqual(engine.windows_file("llama-*-bin-ubuntu-cuda-13*-x64.tar.gz"), "llama-*-bin-win-cuda-13*-x64.zip")
         self.assertEqual(engine.windows_file("cudart-llama-*-bin-ubuntu-cuda-13*-x64.tar.gz"), "cudart-llama-bin-win-cuda-13*-x64.zip")
         self.assertEqual(engine.windows_file("own-tool.zip"), "own-tool.zip")
+        self.assertEqual(engine.windows_file("strata-control-0.1.99-linux-x86_64.tar.gz"), "strata-control-0.1.99-windows-x86_64.zip")
+        self.assertEqual(engine.windows_file("strata-nemochonk-0.1.99-linux-x86_64-cuda-cuda13.tar.gz"), "strata-nemochonk-0.1.99-windows-x86_64-cuda-cuda13.tar.gz")
         engine._cuda = "12"
         self.assertEqual(engine.windows_file("llama-*-bin-ubuntu-cuda-13*-x64.tar.gz"), "llama-*-bin-win-cuda-12*-x64.zip")
+        self.assertEqual(engine.windows_file("strata-nemochonk-0.1.99-linux-x86_64-cuda-cuda13.tar.gz"), "strata-nemochonk-0.1.99-windows-x86_64-cuda-cuda12.tar.gz")
 
     def test_kites_own_addons(self):
         kite, report = addons.load(Paths())
         self.assertEqual([row["error"] for row in report], [""] * len(report))
-        self.assertEqual({one.source.program for one in kite.engines}, {"llama-server.exe"})
-        self.assertEqual({one.key for one in kite.engines}, {"dory", "llama"})        # Strata's files are for Linux
+        self.assertEqual({one.key: one.source.program for one in kite.engines}, {"dory": "llama-server.exe", "llama": "llama-server.exe", "strata": "python/python.exe"})
         self.assertGreater(addons.free_memory(), 1 << 28)
 
     def test_when_a_file_changed(self):
@@ -116,6 +119,22 @@ class Pieces(unittest.TestCase):
         self.assertIsNone(one.poll())
         job.close()
         self.assertIsNotNone(one.wait(10))
+
+    def test_a_job_knows_what_runs_in_it(self):
+        """Also what a program of it started, as Strata's server does with its engine."""
+        job, second = api.Job(), "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); time.sleep(60)"
+        one = subprocess.Popen([python(), "-c", "import time; time.sleep(0.5); " + second])
+        self.assertTrue(job.add(one.pid))
+        self.assertIn(one.pid, job.pids())
+        until = time.monotonic() + 20
+        while len(job.pids()) < 2 and time.monotonic() < until:
+            time.sleep(0.05)
+        self.assertGreater(len(job.pids()), 1)
+        began = time.monotonic()
+        job.end()
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertIsNotNone(one.wait(5))
+        self.assertEqual(job.pids(), set())
 
     def test_an_installer_outlives_the_service(self):
         code = "import subprocess, sys, time; print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], creationflags=int(sys.argv[1])).pid, flush=True); time.sleep(30)"
@@ -200,6 +219,20 @@ class Fetching(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kinds, ["llama"])
         self.assertTrue({"llama-server.exe", "ggml.dll", "cudart64_13.dll", "out.txt"} <= there, there)
         self.assertFalse((self.work / "out.txt").exists())
+
+    async def test_one_that_keeps_its_folders(self):
+        """Strata's: a zip file and a tar file, each with folders that must stay as they are."""
+        tar = io.BytesIO()
+        with tarfile.open(fileobj=tar, mode="w:gz") as pack:
+            pack.addfile(tarfile.TarInfo("strata-nemochonk.exe"))
+        self.github(self.pack({"python/python.exe": "a", "serve/server.py": "b"}), tar.getvalue())
+        names = ["own-windows-x86_64.zip", "own-windows-x86_64-cuda-cuda13.tar.gz"]
+        real, hub.get_json = hub.get_json, lambda url: {"assets": [{"name": name, "size": 1, "digest": "sha256:0", "browser_download_url": "x"} for name in names]}
+        self.addCleanup(setattr, hub, "get_json", real)
+        (self.work / "new").mkdir()
+        engines._download(type("Paths", (), {"engines": self.work}), addons.Release("a/b", "v1", names, whole=True), "v1", self.work / "new", None, lambda *_: None)
+        there = {file.relative_to(self.work / "new").as_posix() for file in (self.work / "new").rglob("*") if file.is_file()}
+        self.assertTrue({"python/python.exe", "serve/server.py", "strata-nemochonk.exe"} <= there, there)
 
     async def test_source_code(self):
         commit = "a" * 40

@@ -3,6 +3,10 @@
 Each release has its part here, and what starts with a dash is also shown in
 Kite's Settings. The number is the one in `kite/__init__.py`.
 
+## 1.3
+
+- Strata is there on Windows too. It has not been tried with a card there yet.
+
 ## 1.2
 
 - NemoChonk can run on another engine, Strata, which reads and writes faster.
