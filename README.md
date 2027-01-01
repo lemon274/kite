@@ -30,7 +30,7 @@ kite set dory-2.0 loops 3  change a setting
 kite unload                take it off the card
 kite network on            let other devices use Kite, or off
 kite network key           have them give a key; no-key stops that
-kite update                update llama.cpp, and check for a newer Kite
+kite update                update llama.cpp and Strata, and check for a newer Kite
 ```
 
 Kite runs while its window is open. Closing the window ends everything: the model
@@ -87,7 +87,7 @@ What `setup(kite)` can call:
 | | |
 |---|---|
 | `kite.setting(key, title, choices, ...)` | A choice for each model. `args(value, model)` gives options for the engine, or nothing, and changing it reloads the model. `request(value, request)` changes each request, without a reload. `models` says which models have it, `more=True` puts it under Advanced, `names=True` lists `model@choice` for apps, `table` adds rows that compare the choices. |
-| `kite.engine(key, title, source, kinds)` | A program that runs models: `Release(...)` for ready-made files on GitHub, `Git(...)` for one to build. `models` narrows its kinds down. With `instead=True` it stands beside the usual engine, for whoever chooses it. `command(model, socket, flags)` is for a program that isn't llama.cpp, as in `addons/strata.py`. |
+| `kite.engine(key, title, source, kinds)` | A program that runs models: `Release(...)` for ready-made files on GitHub, which Settings can update when their names have a `*` for the version, `Git(...)` for one to build. `models` narrows its kinds down. With `instead=True` it stands beside the usual engine, for whoever chooses it. `command(model, socket, flags)` is for a program that isn't llama.cpp, as in `addons/strata.py`. |
 | `kite.flags(kinds, make)` | Options a kind of model always starts with. |
 | `kite.sampling(kinds, advise)` | The temperature and the like that the maker advises, when that depends on the choices. |
 | `kite.memory(kinds, count)` | How much of the card a chat takes, when Kite's own sum isn't right for it. |
@@ -174,8 +174,9 @@ Inkling 2 Mini comes in a size that fits on a card of 16 GB as a whole (UD-IQ3_X
 better one of which a part waits in normal memory there (UD-Q4_K_XL, 17.0 GB). Kite hasn't measured it either.
 
 NemoChonk and Qwen4 have a second engine, [Strata](https://github.com/Niko1221/Strata). Under
-Settings, Engine, you choose which one runs it. Strata is a download of 720 MB for NemoChonk and 940 MB for Qwen4, and
-until it is here llama.cpp goes on. **Compare engines** measures both on your PC.
+Settings, Engine, you choose which one runs it. Strata is a download of 740 MB for NemoChonk and 830 MB for Qwen4, and
+until it is here llama.cpp goes on. Once it is, Settings has a line for it beside llama.cpp's, which gets a newer
+version and goes back to the one before. **Compare engines** measures both on your PC.
 With a card of 16 GB and 64 GB of normal memory:
 
 | NemoChonk Nano IQ2_S | llama.cpp | Strata |

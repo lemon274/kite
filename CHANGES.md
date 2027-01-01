@@ -3,6 +3,11 @@
 Each release has its part here, and what starts with a dash is also shown in
 Kite's Settings. The number is the one in `kite/__init__.py`.
 
+## 1.9
+
+- Strata is updated under Settings as llama.cpp is, and when a new one gives trouble, one click goes back to the one before. `kite update` gets it too.
+- Who gets Strata now gets v0.2.48.
+
 ## 1.8
 
 - Agnes 3.1 Flash is among the models Kite suggests, with a size for a card of 16 GB and one for a card of 8 GB.

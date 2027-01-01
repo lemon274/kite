@@ -8,14 +8,12 @@ ColumnLayout {
     readonly property var settings: kite.state.settings ?? ({})
     readonly property var network: kite.state.network ?? ({})
     readonly property var disk: kite.state.disk ?? null
-    readonly property var newer: kite.state.newer ?? null
+    readonly property var updates: kite.state.updates ?? []
     readonly property var gaps: kite.state.privacy?.gaps ?? []
-    property bool looking: false
-    property string problem: ""
     property bool lookingAtKite: false
     property string kiteProblem: ""
     spacing: 20
-    Connections { target: kite; function onStateChanged(): void { if (!kite.ready) page.looking = page.lookingAtKite = false; } }
+    Connections { target: kite; function onStateChanged(): void { if (!kite.ready) page.lookingAtKite = false; } }
     Title { text: "Settings" }
 
     Card {
@@ -119,23 +117,33 @@ ColumnLayout {
             }
             Btn { visible: !!own.news?.version; text: "What is new"; hint: "Opens GitHub"; onClicked: kite.openOutside(kite.state.kite_newer.link) }
         }
-        Line {
-            title: "llama.cpp " + ((kite.state.engines ?? []).find(one => one.key === "llama")?.version || "")
-            note: page.problem ? page.problem
-                : page.newer?.step ? "Getting " + page.newer.version + ", " + Say.size(page.newer.done) + " of " + Say.size(page.newer.size)
-                : page.newer?.version ? page.newer.version + " is out, " + Say.size(page.newer.size) + "."
-                : page.newer?.done ? "Updated. It is used from the next load on."
-                : page.newer ? "Up to date." : "Runs most models. Updates add support for newer ones."
-            Btn {
-                enabled: !page.looking && !page.newer?.step
-                text: page.newer?.version ? "Update" : page.looking ? "Checking" : "Check for updates"
-                onClicked: {
-                    page.problem = "";
-                    page.looking = true;
-                    kite.ask({ "do": page.newer?.version ? "update" : "newer" }, (value, error) => { page.looking = false; page.problem = error; });
+        Repeater {       // by number: a line stays the same one while its version is being fetched
+            model: page.updates.length
+            Line {
+                id: engine
+                required property int index
+                readonly property var about: page.updates[index] ?? ({})
+                readonly property var newer: about.newer ?? null
+                property bool looking: false
+                property string problem: ""
+                Connections { target: kite; function onStateChanged(): void { if (!kite.ready) engine.looking = false; } }
+                title: (about.title ?? "") + " " + (about.version ?? "")
+                note: problem ? problem
+                    : newer?.step ? "Getting " + newer.version + ", " + Say.size(newer.done) + " of " + Say.size(newer.size)
+                    : newer?.version ? newer.version + " is out, " + Say.size(newer.size) + "."
+                    : newer?.updated ? "Updated. It is used from the next load on." + (about.every ? "" : " If a model has trouble with it, go back.")
+                    : newer ? "Up to date." : about.every ? "Runs most models. Updates add support for newer ones." : "Runs the models you chose it for. Updates can make it quicker."
+                Btn {
+                    enabled: !engine.looking && !engine.newer?.step
+                    text: engine.newer?.step ? "Updating" : engine.newer?.version ? "Update" : engine.looking ? "Checking" : "Check for updates"
+                    onClicked: {
+                        engine.problem = "";
+                        engine.looking = true;
+                        kite.ask({ "do": engine.newer?.version ? "update" : "newer", "engine": engine.about.key }, (value, error) => { engine.looking = false; engine.problem = error; });
+                    }
                 }
+                Btn { visible: !!engine.about.previous; enabled: !engine.newer?.step; text: "Go back to " + (engine.about.previous ?? ""); onClicked: win.ask({ "do": "previous", "engine": engine.about.key }) }
             }
-            Btn { visible: !!kite.state.previous; enabled: !page.newer?.step; text: "Go back to " + (kite.state.previous ?? ""); onClicked: win.ask({ "do": "previous" }) }
         }
         ColumnLayout {
             Layout.fillWidth: true

@@ -175,9 +175,9 @@ class AtOnce(World):
             self.assertEqual(self.kite.engine_version("llama"), wanted)
         self.assertTrue(nova.exists())
         self.assertFalse((self.paths.engines / "llama-b13712").exists())
-        self.assertEqual(self.kite.state()["previous"], "b13800")
+        self.assertEqual([(one["key"], one["version"], one["previous"]) for one in self.kite.state()["updates"]], [("llama", "b13900", "b13800")])
         self.kite.previous_engine()
-        self.assertEqual((self.kite.engine_version("llama"), self.kite.state()["previous"]), ("b13800", ""))
+        self.assertEqual((self.kite.engine_version("llama"), self.kite.state()["updates"][0]["previous"]), ("b13800", ""))
         self.assertEqual((await self.chat("tiny-thinker-1b"))[0], 200)
         # A later Kite that names a newer one goes on with the one the user went back to.
         self.kite.engine_by_key("llama").source.tag = "b14000"

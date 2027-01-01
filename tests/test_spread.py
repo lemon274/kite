@@ -415,6 +415,73 @@ class Engines(World):
         self.assertEqual(self.kite._model(self.model())["measured"], 61.5)
         self.assertEqual(self.row()["table"], [["Writes here", "62 tokens/s", "–", "–"]])
 
+    def releases(self, *them):
+        """What GitHub says of Strata: of each release its version, and the engines it has files for."""
+        found = [{"tag_name": tag, "assets": [{"name": name.replace("*", "0.1.x"), "size": 5} for key in keys for name in self.kite.engine_by_key(key).source.files]} for tag, *keys in them]
+        real, self.asked = hub.get_json, []
+        hub.get_json = lambda url, seconds=30: self.asked.append(url) or found
+        self.addCleanup(setattr, hub, "get_json", real)
+
+    def fetched(self, fails=""):
+        """Getting an engine, without the getting."""
+        async def install(paths, engine, stop, tell, chosen=""):
+            if engine.key == fails:
+                raise Problem("No connection.")
+            tell("engine", 3, 5)
+            self.comes(engine.key, chosen)
+        real = engines.install
+        engines.install = install
+        self.addCleanup(setattr, engines, "install", real)
+
+    def line(self):
+        return next((one for one in self.kite.state()["updates"] if one["key"] == "strata"), None)
+
+    async def test_strata_is_updated_as_one(self):
+        tag = self.kite.engine_by_key("strata").source.tag
+        self.assertIsNone(self.line())                  # it isn't here
+        with self.assertRaises(Problem):
+            await self.kite.look_for_newer("strata")
+        self.comes("strata", tag)
+        self.comes("strata-qwen4", tag)
+        self.assertEqual((self.line()["version"], self.line()["previous"], self.line()["newer"]), (tag, "", None))
+        self.releases(("v0.9.10", "strata"), ("v0.9.9", "strata", "strata-qwen4"), ("v0.1.99", "strata"))
+        self.fetched()
+        found = await self.kite.look_for_newer("strata")
+        self.assertIn("/Niko1221/Strata/", self.asked[0])
+        self.assertEqual((found["version"], found["size"], [(one["engine"], one["version"]) for one in found["parts"]]), ("v0.9.10", 20, [("strata", "v0.9.10"), ("strata-qwen4", "v0.9.9")]))
+        await self.kite.get_newer("strata")
+        self.assertEqual((self.line()["version"], self.line()["previous"], self.line()["newer"]["updated"]), ("v0.9.10 and v0.9.9", tag, True))
+        self.assertEqual((await self.kite.look_for_newer("strata"))["version"], "")
+        self.assertEqual(self.kite.engine_version("llama"), self.kite.engine_by_key("llama").source.tag)
+        self.kite.previous_engine("strata")
+        self.assertEqual((self.line()["version"], self.line()["previous"], self.line()["newer"]), (tag, "", None))
+
+    async def test_what_came_of_an_update_stays(self):
+        tag = self.kite.engine_by_key("strata").source.tag
+        self.comes("strata", tag)
+        self.comes("strata-qwen4", tag)
+        self.releases(("v0.9.9", "strata", "strata-qwen4"))
+        self.fetched(fails="strata-qwen4")
+        with self.assertRaisesRegex(Problem, "No connection"):
+            await self.kite.get_newer("strata")
+        newer = self.line()["newer"]
+        self.assertEqual((self.line()["version"], newer["version"], newer["size"], newer["step"]), (f"v0.9.9 and {tag}", "v0.9.9", 10, ""))
+
+    async def test_a_new_strata_that_gives_trouble(self):
+        engine = self.kite.engine_by_key("strata")
+        self.comes("strata", engine.source.tag)
+        await self.kite.set(self.model(), "engine", "Strata")
+        for version in ("", "v0.9.9"):
+            if version:
+                self.releases((version, "strata"))
+                self.fetched()
+                await self.kite.get_newer("strata")
+            program = self.kite.build_of(engine).folder / "llama-server"
+            program.write_text("#!/usr/bin/python3\nraise SystemExit(1)\n")
+            with self.assertRaises(Problem):
+                await self.kite.ready(self.model(), by_user=True)
+            self.assertEqual("v0.9.9 is newer than the one Kite was tried with" in self.kite.troubles[self.model().id]["text"], bool(version))
+
     async def test_a_file_of_an_add_on_is_shown_to_the_engine(self):
         """Strata's own way in: a small program beside the add-on."""
         engine = self.kite.engine_by_key("strata")

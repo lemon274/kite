@@ -467,6 +467,38 @@ private slots:
         QVERIFY(says("Installing 1.2. That can take a minute, and then Kite opens again by itself."));
     }
 
+    void eachEngineHasItsOwnUpdates() {
+        open("settings", 1080, 1800);
+        window->setProperty("open", "settings");
+        QVERIFY(says("llama.cpp b13800") && says("Strata v0.2.47") && says("v0.2.48 is out, 1.5 GB."));
+        QList<QQuickItem *> buttons;            // the first is Kite's own
+        each(window->contentItem(), [&](QQuickItem *item) { if (item->property("text").toString() == "Update" && item->inherits("QQuickAbstractButton")) buttons << item; });
+        QCOMPARE(buttons.size(), 2);
+        QMetaObject::invokeMethod(buttons[1], "click");
+        QCOMPARE(kite->asked.last()["do"].toString(), "update");
+        QCOMPARE(kite->asked.last()["engine"].toString(), "strata");
+        QVariantMap next = state("settings");
+        QVariantList updates = next["updates"].toList();
+        QVariantMap strata = updates[1].toMap(), newer = strata["newer"].toMap();
+        newer["step"] = "engine";
+        newer["done"] = 800000000;
+        strata["newer"] = newer;
+        updates[1] = strata;
+        next["updates"] = updates;
+        kite->show(next);
+        QVERIFY(says("Getting v0.2.48, 763 MB of 1.5 GB"));
+        strata["newer"] = QVariantMap{{"engine", "strata"}, {"version", ""}, {"step", ""}, {"updated", true}};
+        strata["version"] = "v0.2.48";
+        strata["previous"] = "v0.2.47";
+        updates[1] = strata;
+        next["updates"] = updates;
+        kite->show(next);
+        QVERIFY(says("Updated. It is used from the next load on. If a model has trouble with it, go back."));
+        click("Go back to v0.2.47");
+        QCOMPARE(kite->asked.last()["do"].toString(), "previous");
+        QCOMPARE(kite->asked.last()["engine"].toString(), "strata");
+    }
+
     void samplingIsThereForWhoLooksForIt() {
         open("ready", 1080, 3000);
         QVariantMap next = state("ready");
@@ -515,7 +547,11 @@ private slots:
             window->setProperty("open", "settings");
             QVariantMap next = state("settings");
             next["kite_newer"] = QVariant();
-            next["newer"] = QVariant();
+            QVariantList updates = next["updates"].toList();
+            QVariantMap first = updates[0].toMap();
+            first["newer"] = QVariant();
+            updates[0] = first;
+            next["updates"] = updates;
             kite->show(next);
             QTest::qWait(30);
             QQuickItem *flick = nullptr;

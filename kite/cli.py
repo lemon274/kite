@@ -27,7 +27,7 @@ kite network on          let other devices use Kite; off stops it
 kite network key         have them give a key, or a new one; no-key stops that
 kite status              what is going on (--json for everything)
 kite reload              read the add-ons again
-kite update              update llama.cpp, and check for a newer Kite;
+kite update              update llama.cpp and Strata, and check for a newer Kite;
                          with --kite, get that Kite and install it
 kite serve               run Kite without its window, until Ctrl+C
 
@@ -278,12 +278,13 @@ def main(arguments):
     elif what == "update" and "--kite" in rest:
         newer_kite(line)
     elif what == "update":
-        found = line.ask(do="newer")
-        if found["version"]:
-            print(f"Getting llama.cpp {found['version']}, {gb(found['size'])}.")
-            line.ask(do="update")
-            print("Done. It is used from the next load on.")
-        else:
-            print(f"llama.cpp {found['now']} is up to date.")
+        for one in line.ask(do="state")["updates"]:
+            found = line.ask(do="newer", engine=one["key"])
+            if found["version"]:
+                print(f"Getting {one['title']} {found['version']}, {gb(found['size'])}.")
+                line.ask(do="update", engine=one["key"])
+                print("Done. It is used from the next load on.")
+            else:
+                print(f"{one['title']} {found['now']} is up to date.")
         news = line.ask(do="newer_kite")
         print(f"Kite {news['version']} is out: {news['link']}\nTo install it: kite update --kite" if news["version"] else f"Kite {news['now']} is up to date too.")

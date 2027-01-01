@@ -172,15 +172,15 @@ class Control:
                 manager.hide_note(str(wish["note"]))
             return None
         if what == "newer":
-            return await manager.look_for_newer()
+            return await manager.look_for_newer(str(wish.get("engine") or ""))
         if what == "newer_kite":
             return await manager.look_for_newer_kite()
         if what == "update_kite":
             return await manager.get_newer_kite()
         if what == "update":
-            return await manager.get_newer()
+            return await manager.get_newer(str(wish.get("engine") or ""))
         if what == "previous":
-            return manager.previous_engine()
+            return manager.previous_engine(str(wish.get("engine") or ""))
         if what == "reload":
             await manager.reload_addons()
             return manager.report

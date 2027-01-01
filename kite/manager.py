@@ -3,6 +3,7 @@ apps send or models answer; that stays in the door, which is locked in."""
 
 import asyncio
 import collections
+import fnmatch
 import json
 import os
 import re
@@ -50,7 +51,7 @@ class Manager:
         self.desk = getting.Desk(self)
         self.troubles, self.crashes, self.notes = {}, {}, {}
         self.speeds, self.live, self.failed, self.refused, self.asked_for = {}, {}, {}, [], None
-        self.switches, self.removed, self.found, self.newer = collections.deque(maxlen=8), {}, {}, None
+        self.switches, self.removed, self.found, self.newer = collections.deque(maxlen=8), {}, {}, {}
         self.watchers, self.told, self.flush, self.inner = set(), "", None, collections.deque(maxlen=20)
         self.door = self.door_writer = self.listening = None
         self.wide = False          # whether it listens to other devices too
@@ -414,7 +415,7 @@ class Manager:
             return chosen
         wanted = chosen if number(chosen) > number(engine.source.tag) else engine.source.tag
         if not engines.installed(self.paths, engine, wanted):
-            older = [version for version in self._versions(key) if 0 < number(version) < number(wanted)]
+            older = [version for version in self._versions(key) if () < number(version) < number(wanted)]
             return max(older, key=number, default=wanted)
         return wanted
 
@@ -599,6 +600,8 @@ class Manager:
                 raise Problem(f"Loading {model.title} was stopped.") from None
             if not isinstance(problem, Problem):
                 problem = Problem(f"The add-on with its engine has a mistake: {told(problem)}")
+            if engine.command and isinstance(engine.source, Release) and number(build.version) > number(engine.source.tag) and self.previous([engine]):
+                problem.text += f" {engine.title} {build.version} is newer than the one Kite was tried with. If this began with it, go back to the one before in Settings."
             self.troubles[model.id] = {"title": f"{model.title} didn't load", "text": problem.text, "detail": problem.detail, "actions": [{"do": "load", "model": model.id, "chosen": dict(chosen), "label": "Try again"}]}
             self.crashes.setdefault(model.id, []).append(time.monotonic())
             self.changed()
@@ -1108,25 +1111,48 @@ class Manager:
             except OSError:
                 pass
 
-    async def look_for_newer(self):
-        """A newer official llama.cpp, if there is one that fits this PC."""
-        engine = next((one for one in self.kite.engines if isinstance(one.source, Release) and one.kinds is None), None)
-        if not engine:
-            raise Problem("There is no add-on with an official engine.")
-        releases = await asyncio.to_thread(hub.get_json, f"https://api.github.com/repos/{engine.source.repo}/releases?per_page=20")
-        import fnmatch
-        now = self.engine_version(engine.key)
-        for release in releases:
-            names = [asset["name"] for asset in release.get("assets", [])]
-            files = [next((name for name in names if fnmatch.fnmatch(name, pattern)), None) for pattern in engine.source.files]
-            if all(files) and number(release["tag_name"]) > number(now):
-                size = sum(asset["size"] for asset in release["assets"] if asset["name"] in files)
-                self.newer = {"engine": engine.key, "version": release["tag_name"], "size": size, "now": now, "step": "", "done": 0}
-                break
-        else:
-            self.newer = {"engine": engine.key, "version": "", "now": now}
+    def families(self):
+        """The engines that come ready-made, by the key of the first: those of one maker are updated
+        together, as Strata's are. Only what is here counts, and what runs every model."""
+        found = {}
+        for engine in self.kite.engines:
+            if isinstance(engine.source, Release) and any("*" in pattern for pattern in engine.source.files):      # without a * it is one exact version
+                found.setdefault((engine.source.repo, engine.title), []).append(engine)
+        found = {ones[0].key: [one for one in ones if one.kinds is None or self.build_of(one)] for ones in found.values()}
+        return {key: ones for key, ones in found.items() if ones}
+
+    def _family(self, key=""):
+        found = self.families()
+        key = key or next((one for one, engines_ in found.items() if engines_[0].kinds is None), "")
+        if key not in found:
+            raise Problem("There is no such engine here that could be updated." if key else "There is no add-on with an official engine.", 404)
+        return key, found[key]
+
+    def _versions_now(self, ones):
+        return " and ".join(dict.fromkeys(self.engine_version(one.key) for one in ones))
+
+    async def look_for_newer(self, key=""):
+        """A newer version of an engine, if there is one that fits this PC: the official llama.cpp, or the one named."""
+        key, ones = self._family(key)
+        if (self.newer.get(key) or {}).get("step"):
+            return self.newer[key]
+        releases = await asyncio.to_thread(hub.get_json, f"https://api.github.com/repos/{ones[0].source.repo}/releases?per_page=20")
+        if (self.newer.get(key) or {}).get("step"):       # it began in the meantime
+            return self.newer[key]
+        parts = []
+        for engine in ones:          # a release may have files for one of them only
+            best = None
+            for release in releases:
+                assets = {asset["name"]: asset["size"] for asset in release.get("assets", [])}
+                files = [next((name for name in assets if fnmatch.fnmatch(name, pattern)), None) for pattern in engine.source.files]
+                if all(files) and number(release["tag_name"]) > number(best["version"] if best else self.engine_version(engine.key)):
+                    best = {"engine": engine.key, "version": release["tag_name"], "size": sum(assets[name] for name in files)}
+            if best:
+                parts.append(best)
+        self.newer[key] = {"engine": key, "title": ones[0].title, "version": max((one["version"] for one in parts), key=number, default=""), "now": self._versions_now(ones),
+                           "size": sum(one["size"] for one in parts), "step": "", "done": 0, "parts": parts}
         self.changed()
-        return self.newer
+        return self.newer[key]
 
     async def look_for_newer_kite(self):
         """A newer release of Kite itself."""
@@ -1162,47 +1188,57 @@ class Manager:
             raise
         return newer
 
-    async def get_newer(self):
-        newer = self.newer
+    async def get_newer(self, key=""):
+        key, ones = self._family(key)
+        newer = self.newer.get(key)
         if not newer or not newer["version"]:
-            newer = await self.look_for_newer()
-        if not newer["version"] or newer.get("step"):
+            newer = await self.look_for_newer(key)
+        if not newer["version"] or newer["step"]:
             return newer
-
-        def tell(step, done, total):
-            newer.update(step=step, done=done, size=total)
-            self.changed_from_thread()
-
         newer["step"] = "engine"
+        before = 0
         try:
-            await self.desk.engine(newer["engine"], tell, threading.Event(), newer["version"])
-        except BaseException:
-            newer["step"] = ""
+            while newer["parts"]:
+                part = newer["parts"][0]
+
+                def tell(step, done, total, before=before):
+                    newer.update(step=step, done=before + done)
+                    self.changed_from_thread()
+
+                now = self.engine_version(part["engine"])
+                await self.desk.engine(part["engine"], tell, threading.Event(), part["version"])
+                self.settings["engines"][part["engine"]] = part["version"]
+                self.settings["before"][part["engine"]] = now
+                self.save()
+                self._old_engines(part["engine"], keep=(part["version"], now))
+                before += newer["parts"].pop(0)["size"]
+        except BaseException:        # what came stays, and the rest can be tried again
+            newer.update(step="", done=0, size=sum(one["size"] for one in newer["parts"]))
+            self.changed()
             raise
-        self.settings["engines"][newer["engine"]] = newer["version"]
-        self.settings["before"][newer["engine"]] = newer["now"]
-        self.save()
-        self._old_engines(newer["engine"], keep=(newer["version"], newer["now"]))
-        self.newer = {"engine": newer["engine"], "version": "", "now": newer["version"], "done": True}
+        self.newer[key] = {"engine": key, "title": newer["title"], "version": "", "now": self._versions_now(ones), "step": "", "updated": True}
         self.changed()
-        return self.newer
+        return self.newer[key]
 
-    def previous_engine(self):
+    def previous_engine(self, key=""):
         """Back to the one before, when a new one turns out worse."""
-        for key, version in self.previous().items():
-            self.settings["engines"][key] = version
-            self.settings["before"].pop(key)
-        self.newer = None
+        key, ones = self._family(key)
+        for one, version in self.previous(ones).items():
+            self.settings["engines"][one] = version
+            self.settings["before"].pop(one)
+        self.newer.pop(key, None)
         self.save()
         self.changed()
 
-    def previous(self):
-        """The engines one can go back to: the versions before the last update that are still here."""
-        found = {}
-        for key, version in self.settings["before"].items():
-            if version != self.settings["engines"].get(key) and version in self._versions(key) and any(one.key == key for one in self.kite.engines):
-                found[key] = version
-        return found
+    def previous(self, ones):
+        """What these engines can go back to: the versions before the last update that are still here."""
+        before = {one.key: self.settings["before"].get(one.key) for one in ones}
+        return {key: version for key, version in before.items() if version and version != self.settings["engines"].get(key) and version in self._versions(key)}
+
+    def _updates(self):
+        """A line in Settings for each engine that can be updated."""
+        return [{"key": key, "title": ones[0].title, "version": self._versions_now([one for one in ones if self.build_of(one)]), "every": ones[0].kinds is None,
+                 "previous": " and ".join(dict.fromkeys(self.previous(ones).values())), "newer": self.newer.get(key)} for key, ones in self.families().items()]
 
     def _old_engines(self, key, keep):
         in_use = {one.build.folder for one in self.running.values()}
@@ -1308,7 +1344,7 @@ class Manager:
             "suggestions": [self._suggestion(one) for one in self.kite.suggestions],
             "troubles": self._troubles(),
             "notes": self._notes(),
-            "newer": self.newer, "kite_newer": self.kite_newer, "previous": self.previous().get("llama", ""),
+            "updates": self._updates(), "kite_newer": self.kite_newer,
             "settings": {"quiet": self.settings["quiet"], "quiet_choices": QUIET, "folders": [str(self.paths.models)] + self.settings["folders"], "free_card": self.settings["free_card"],
                          "frees": [title for _, title, free in self.kite.neighbours if free and shutil.which(os.path.expanduser(free[0]))], "unreadable": [{"file": file, "why": why} for file, why in self.library.troubles],
                          "origins": self.settings["origins"], "refused": self.refused, "look": self.settings["look"], "looks": LOOKS},
@@ -1461,5 +1497,6 @@ class Manager:
 
 
 def number(tag):
-    found = re.fullmatch(r"b(\d+)", str(tag))
-    return int(found[1]) if found else 0
+    """b13712 or v0.2.47 in a form that can be compared; nothing for what isn't a version."""
+    found = re.fullmatch(r"[bv](\d+(?:\.\d+)*)", str(tag))
+    return tuple(map(int, found[1].split("."))) if found else ()

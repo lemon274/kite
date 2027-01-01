@@ -35,11 +35,11 @@ class Pieces(unittest.TestCase):
         self.assertEqual(engine.windows_file("llama-*-bin-ubuntu-cuda-13*-x64.tar.gz"), "llama-*-bin-win-cuda-13*-x64.zip")
         self.assertEqual(engine.windows_file("cudart-llama-*-bin-ubuntu-cuda-13*-x64.tar.gz"), "cudart-llama-bin-win-cuda-13*-x64.zip")
         self.assertEqual(engine.windows_file("own-tool.zip"), "own-tool.zip")
-        self.assertEqual(engine.windows_file("strata-control-0.1.99-linux-x86_64.tar.gz"), "strata-control-0.1.99-windows-x86_64.zip")
-        self.assertEqual(engine.windows_file("strata-nemochonk-0.1.99-linux-x86_64-cuda-cuda13.tar.gz"), "strata-nemochonk-0.1.99-windows-x86_64-cuda-cuda13.tar.gz")
+        self.assertEqual(engine.windows_file("strata-control-*-linux-x86_64.tar.gz"), "strata-control-*-windows-x86_64.zip")
+        self.assertEqual(engine.windows_file("strata-nemochonk-*-linux-x86_64-cuda-cuda13.tar.gz"), "strata-nemochonk-*-windows-x86_64-cuda-cuda13.tar.gz")
         engine._cuda = "12"
         self.assertEqual(engine.windows_file("llama-*-bin-ubuntu-cuda-13*-x64.tar.gz"), "llama-*-bin-win-cuda-12*-x64.zip")
-        self.assertEqual(engine.windows_file("strata-nemochonk-0.1.99-linux-x86_64-cuda-cuda13.tar.gz"), "strata-nemochonk-0.1.99-windows-x86_64-cuda-cuda12.tar.gz")
+        self.assertEqual(engine.windows_file("strata-nemochonk-*-linux-x86_64-cuda-cuda13.tar.gz"), "strata-nemochonk-*-windows-x86_64-cuda-cuda12.tar.gz")
 
     def test_kites_own_addons(self):
         kite, report = addons.load(Paths())
