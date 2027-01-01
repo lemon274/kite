@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from world import World, gguf
@@ -107,7 +108,7 @@ class Sampling(World):
 
     async def test_the_models_kite_suggests_have_theirs_built_in(self):
         for one in self.kite.kite.suggestions:
-            model = SimpleNamespace(kind=one.kind, meta={}, table=0, drafts=0, experts=0, pictures=None, fact=lambda *_: None)
+            model = SimpleNamespace(kind=one.kind, meta={"general.name": one.title}, path=Path(one.sizes[0][1]), table=0, drafts=0, experts=0, pictures=None, fact=lambda *_: None)
             flags = {}
             for kinds, make, _ in self.kite.kite.flag_makers:
                 if kinds and one.kind in kinds:

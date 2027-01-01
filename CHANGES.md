@@ -3,6 +3,11 @@
 Each release has its part here, and what starts with a dash is also shown in
 Kite's Settings. The number is the one in `kite/__init__.py`.
 
+## 1.10
+
+- Ajax 9B is among the models Kite suggests. PewDiePie made it for searching the web and for work with tools, in the app Odysseus.
+- Kite knows models that come with an adapter, and never runs one without it.
+
 ## 1.9
 
 - Strata is updated under Settings as llama.cpp is, and when a new one gives trouble, one click goes back to the one before. `kite update` gets it too.

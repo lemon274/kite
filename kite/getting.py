@@ -344,7 +344,8 @@ def look(text, kite, pc):
     choice = fits.best(fit, [size["bytes"] for size in sizes])
     if choice is None:
         choice = sizes.index(hub.best(sizes, room))
-    pictures = found["pictures"][:1]
+    needed = {one.adapter for one in suggestions if one.repo == found["repo"]}
+    pictures = [file for file in found.get("adapters", []) if file["path"] in needed] + found["pictures"][:1]
     return {"title": hub.nice_name(found["repo"]), "missing": missing, "by": found["repo"].split("/")[0], "repo": found["repo"], "kind": found["kind"], "best": choice, "mixture": fits.mixture(meta),
             "sizes": [{"title": size["label"], "bits": size["bits"], "note": note_for(size, None if fit[i] else room), "fit": fit[i], "file": size["files"][0]["path"], "bytes": size["bytes"],
                        **about(found["repo"], size["files"][0]["path"], size["bytes"], found.get("weights", 0)),
@@ -377,7 +378,7 @@ def suggested(one, kite, pc):
         if repo not in known:
             known[repo] = hub.files(repo)
         found = known[repo]
-        for files in [size["files"] for size in found["sizes"]] + [[file] for file in found["pictures"]]:
+        for files in [size["files"] for size in found["sizes"]] + [[file] for file in found["pictures"] + found.get("adapters", [])]:
             if files[0]["path"] == path:         # a large model comes in several, and is nothing without all of them
                 return [item(repo, found["commit"], file) for file in files]
         raise Problem(f"{path} isn't on Hugging Face any more.", 404)
@@ -399,7 +400,7 @@ def suggested(one, kite, pc):
     for i, (title, place, _, note) in enumerate(one.sizes):
         if not (main := those([place])):
             continue
-        items = main + those(one.extra)
+        items = main + (find(one.adapter) if one.adapter else []) + those(one.extra)
         repo, file, bytes_ = main[0]["repo"], main[0]["name"], sum(part["size"] for part in main)
         there.append((bytes_, one.tables[i]))
         sizes.append({"title": title, "note": note, "file": file, "bytes": bytes_, "base": known[repo].get("base", ""), "items": items, **about(repo, file, bytes_, known[repo].get("weights", 0))})

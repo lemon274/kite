@@ -235,6 +235,38 @@ class Inkling(World):
             self.assertEqual(answer["body"]["chat_template_kwargs"], {"reasoning_effort": meant}, (name, said))
 
 
+class Ajax(World):
+    """A model of which a part is in an adapter."""
+    models = ("ajax", "small")
+
+    async def test_it_never_runs_without_its_adapter(self):
+        model = self.kite.model("ajax-9b")
+        adapter = model.path.with_name("ajax-adapter-f32.gguf")
+        self.assertEqual(([one.name for one in self.kite.models()], model.adapter, model.lacks), (["ajax-9b", "tiny-thinker-1b"], adapter, ""))
+        _, answer = await self.chat("ajax-9b")
+        flags = answer["flags"]
+        self.assertTrue(flags[flags.index("--lora") + 1].endswith("/ajax-adapter-f32.gguf"))
+        self.assertEqual(flags[flags.index("--temp") + 1], "1.0")
+        self.assertEqual(flags[flags.index("--spec-draft-n-max") + 1], "3")
+        self.assertNotIn("--lora", (await self.chat("tiny-thinker-1b"))[1]["flags"])
+        await self.kite.unload()
+        adapter.unlink()
+        for _ in range(2):           # found gone at first, and known to be after that
+            status, answer = await self.chat("ajax-9b")
+            self.assertNotEqual(status, 200)
+        self.assertIn("Ajax 9B needs ajax-adapter-f32.gguf beside its file", str(answer))
+
+    async def test_what_it_takes_of_the_card(self):
+        need = self.kite.plan(self.kite.model("ajax-9b"))[3]
+        self.assertEqual(need["weights"], 6 * GB)
+        self.assertEqual(need["chat"], 9 * 32768 * 4 * 512 * 2 + (200 << 20))      # nine of its 33 layers look back
+
+    async def test_the_adapter_goes_with_it(self):
+        model = self.kite.model("ajax-9b")
+        await self.kite._delete(model)
+        self.assertFalse(model.path.parent.exists())
+
+
 class Parts(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "Windows has another list")
     def test_what_an_engine_started_from_a_second_thread_is_its_own(self):

@@ -84,7 +84,7 @@ def quant(file):
 def files(repo):
     """What a repository offers: its models by size, and the parts for pictures."""
     info = get_json(f"{HUB}/api/models/{urllib.parse.quote(repo)}?blobs=true")
-    models, pictures = {}, []
+    models, pictures, adapters = {}, [], []
     for one in info.get("siblings", []):
         path = one.get("rfilename", "")
         name = path.rsplit("/", 1)[-1]
@@ -94,6 +94,8 @@ def files(repo):
         lower = name.lower()
         if "mmproj" in lower:
             pictures.append(file)
+        elif re.search(r"(?<![a-z])adapter(?![a-z])", lower):        # no model by itself
+            adapters.append(file)
         elif not re.search(r"imatrix|dflash|eagle|draft|(?<![a-z])mtp", lower):
             stem = PART.sub("", name[:-5])
             models.setdefault(stem, []).append(file)
@@ -105,7 +107,7 @@ def files(repo):
     sizes.sort(key=lambda size: -size["bytes"])
     facts = info.get("gguf") or {}
     return {"repo": info.get("id", repo), "commit": info.get("sha", ""), "base": base_of(info), "kind": facts.get("architecture", ""), "longest": facts.get("context_length", 0), "weights": int(facts.get("total") or 0),
-            "sizes": sizes, "pictures": sorted(pictures, key=lambda file: file["size"]), "gated": bool(info.get("gated"))}
+            "sizes": sizes, "pictures": sorted(pictures, key=lambda file: file["size"]), "adapters": adapters, "gated": bool(info.get("gated"))}
 
 
 def base_of(info):

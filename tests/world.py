@@ -160,11 +160,13 @@ class World(unittest.IsolatedAsyncioTestCase):
             "agnes": lambda: gguf(self.paths.models / "Preyazz/Agnes-3.1-Flash-GGUF/Agnes-3.1-Flash-IQ3_M.gguf", "qwen4exp", 30 * GB, table=11 * GB, nextn_predict_layers=1, expert_count=256,
                                   **{**usual, "block_count": 49, "general.name": "Agnes-3.1-Flash", "tokenizer.chat_template": "{% if enable_thinking %}"}),
             "inkling": lambda: gguf(self.paths.models / "unsloth/Inkling-2-Mini-GGUF/Inkling-2-Mini-UD-Q4_K_XL.gguf", "inkling2_loop", 17 * GB, experts=15 * GB, **usual, expert_count=128, expert_used_count=8),
+            "ajax": lambda: [gguf(self.paths.models / "pewdsiepie/Ajax-9B-GGUF/ajax-base-Q4_K_M.gguf", "qwen35", 5 * GB, **{**usual, "block_count": 33, "general.name": "Ajax 9B base", "full_attention_interval": 4, "attention.head_count_kv": 4, "attention.key_length": 256, "attention.value_length": 256}),
+                             gguf(self.paths.models / "pewdsiepie/Ajax-9B-GGUF/ajax-adapter-f32.gguf", "qwen35", GB, **{"general.type": "adapter"})],
             "broken": lambda: gguf(self.paths.models / "someone/Broken-9B-GGUF/Broken-9B-Q4_K_M.gguf", "zzz", 2 * GB, **usual),
         }
         for name in self.models:
             makes[name]()
-        for key, version, kinds in (("llama", "b13712", ["llama", "muse-glimmer", "nemochonk", "qwen4exp", "inkling2_loop"]), ("dory", "c7a2009584", ["dory2"])):
+        for key, version, kinds in (("llama", "b13712", ["llama", "muse-glimmer", "nemochonk", "qwen4exp", "inkling2_loop", "qwen35"]), ("dory", "c7a2009584", ["dory2"])):
             folder = self.paths.engines / f"{key}-{version}"
             folder.mkdir()
             (folder / "llama-server").write_text(ENGINE)

@@ -295,7 +295,7 @@ class Fits(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             kite, _ = addons.load(Paths(folder))
         found = {one.name: [fit["level"] for fit in getting.advised(one, kite, pc(14, 50))[0]] for one in kite.suggestions}
-        self.assertEqual(found, {"dory-2.0": ["fits", "fits"], "glimmer-1.5": ["slow", "fits"], "nemochonk": ["fits", "fits"], "qwen4": ["fits", "fits"], "agnes-3.1": ["fits", "fits"], "inkling-2": ["fits", "fits"]})
+        self.assertEqual(found, {"ajax-9b": ["fits", "fits"], "dory-2.0": ["fits", "fits"], "glimmer-1.5": ["slow", "fits"], "nemochonk": ["fits", "fits"], "qwen4": ["fits", "fits"], "agnes-3.1": ["fits", "fits"], "inkling-2": ["fits", "fits"]})
 
 
 class Looking(unittest.TestCase):
@@ -329,6 +329,17 @@ class Looking(unittest.TestCase):
         self.repo(one.repo, (one.sizes[0][1], one.sizes[0][2]))
         self.repo("netprojects/Nemotron-Labs-Dory2.0-4B-GGUF", ("other.gguf", 5))
         self.assertEqual([size["title"] for size in self.look("dory-2.0")["sizes"]], ["Best answers"])
+
+    def test_an_adapter_comes_with_every_size_and_is_none(self):
+        one = next(one for one in self.kite.suggestions if one.name == "ajax-9b")
+        files = [(file, size) for _, file, size, _ in one.sizes] + [(one.adapter, 300), (one.extra[0], 900)]
+        self.repo(one.repo, *files)
+        for text, count in ((one.repo, 2), (f"{one.repo}:all", 2)):
+            found = self.look(text)
+            self.assertEqual([[item["name"] for item in size["items"]] for size in found["sizes"]], [[file, one.adapter, one.extra[0]] for file, _ in files[:count]], text)
+        self.repo(one.repo, *files[:2])         # without it, it would be another model
+        with self.assertRaisesRegex(Problem, "ajax-adapter-f32.gguf isn't on Hugging Face"):
+            self.look(one.repo)
 
     def test_what_exactly_a_size_is(self):
         one = next(one for one in self.kite.suggestions if one.name == "glimmer-1.5")

@@ -454,6 +454,9 @@ class Manager:
         weights = memory.weights(model.meta, model.bytes)
         if model.pictures and flags.get("--mmproj-offload"):
             weights += model.pictures.stat().st_size
+        if model.adapter:
+            flags["--lora"] = model.adapter
+            weights += model.adapter.stat().st_size
         total = int(weights + chat + memory.WORK)
         # With its experts in normal memory, and the busy ones on the card, any room beyond this will do.
         spread = model.experts and (engine.spread or flags.get("--moe-cache-fit"))
@@ -557,7 +560,9 @@ class Manager:
             raise Problem(f"Kite can't lock programs in on this PC, so it runs none: {self.sandbox_trouble}")
         if not build:
             raise Problem(f"{model.title} still needs its engine. Open Kite to get it.")
-        if not all(file.exists() for file in model.files):
+        if model.lacks:
+            raise Problem(f"{model.title} needs {model.lacks} beside its file, and that isn't here. Get {model.title} again under Add a model: what is here already stays.")
+        if not all(file.exists() for file in [*model.files, *filter(None, [model.adapter])]):
             await self.scan()
             raise Problem(f"The file of {model.title} is gone.", 404)
         recent = [then for then in self.crashes.get(model.id, []) if time.monotonic() - then < 600]
@@ -1054,8 +1059,7 @@ class Manager:
         folder = Path(model.path).parent
         for file in model.files:
             Path(file).unlink(missing_ok=True)
-        if model.pictures:
-            self.sweep([model.pictures])
+        self.sweep(filter(None, [model.pictures, model.adapter]))
         if not any("mmproj" not in file.name for file in folder.glob("*.gguf")):
             self.sweep(folder.glob("*mmproj*.gguf"))
         # What is still coming for it, such as its engine, isn't wanted any more
@@ -1098,7 +1102,7 @@ class Manager:
 
     def sweep(self, files):
         """Deletes those of Kite's own files that no model and no download needs."""
-        used = {Path(file) for model in self.library.models for file in [*model.files, model.pictures] if file} | self.desk.places()
+        used = {Path(file) for model in self.library.models for file in [*model.files, model.pictures, model.adapter] if file} | self.desk.places()
         for file in map(Path, files):
             if file.is_relative_to(self.paths.models) and file not in used:
                 file.unlink(missing_ok=True)

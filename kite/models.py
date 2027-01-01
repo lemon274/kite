@@ -30,6 +30,7 @@ class Model:
         self.also = [stem, self.stem, self.title]
         self.maker, self.short = "", False
         self.pictures = None  # the file it needs to look at them
+        self.adapter, self.lacks = None, ""   # a LoRA file it can't do without, and the name of one that isn't here
 
     def fact(self, name, fallback=None):
         return gguf.fact(self.meta, name, fallback)
@@ -67,7 +68,7 @@ class Library:
 
     def scan(self, suggestions=()):
         """Slow the first time a file is seen; run it on the side."""
-        found, pictures, troubles, seen = [], [], [], set()
+        found, pictures, adapters, troubles, seen = [], [], [], [], set()
         for folder in self.folders:
             folder = Path(folder).expanduser()
             for path in sorted(folder.rglob("*.gguf")) if folder.is_dir() else []:
@@ -91,6 +92,8 @@ class Library:
                 kind = meta.get("general.architecture", "")
                 if kind == "clip":
                     pictures.append(path)
+                elif meta.get("general.type") == "adapter":      # used for a model only when its add-on asks for it
+                    adapters.append(path)
                 elif kind not in COMPANIONS and meta.get("general.type", "model") == "model":
                     found.append(Model(path, files, meta))
         for model in found:
@@ -100,6 +103,9 @@ class Library:
                 if model.path.parent.parts[-2:] == tuple(one.repo.split("/")) or model.stem.lower() in one.stems:
                     model.name, model.title, model.maker, model.short = one.name, one.title, one.by, True
                     model.pictures = model.pictures or next((path for path in pictures if path.name in one.extra), None)
+                    if one.adapter:
+                        model.adapter = next((path for path in sorted(adapters, key=lambda path: path.parent != model.path.parent) if path.name == one.adapter), None)
+                        model.lacks = "" if model.adapter else one.adapter
                     break
         taken, given = {}, set()
         for model in found:
