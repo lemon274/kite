@@ -108,6 +108,7 @@ class Suggestion:
     facts: dict = field(default_factory=dict)  # what its file says of its kind, so Kite can tell whether it fits without asking the internet
     tables: list = field(default_factory=list) # for each size: how much of it is a table that stays on the disk
     adapter: str = ""         # a LoRA file all its sizes need: without it, it is another model
+    warning: str = ""         # what one has to know before getting it
 
 
 class Kite:
@@ -177,18 +178,19 @@ class Kite:
         functions("on_request", look=look)
         self.hooks.append(look)
 
-    def suggest(self, name, title, sizes, repo, by="", about="", extra=(), kind="", stems=(), spread=False, facts=None, tables=(), adapter=""):
+    def suggest(self, name, title, sizes, repo, by="", about="", extra=(), kind="", stems=(), spread=False, facts=None, tables=(), adapter="", warning=""):
         """A model on the first screen. Each size: what to call it, its file, how many bytes, and a note.
         Of a model in several files it is the first file, and the bytes of them all. With `facts`, some
         of what its file says, Kite tells whether each size fits this PC, and advises the best that does.
-        `adapter` is a LoRA file in the same repo that every size needs."""
+        `adapter` is a LoRA file in the same repo that every size needs.
+        `warning` is said wherever the model is: before one gets it, and on its page."""
         sizes = [(str(size), str(file), int(count), text(note)) for size, file, count, note in sizes]
         if not sizes or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
             raise ValueError(f"{name}: it needs a repo, as in owner/name, and at least one size")
         tables = [int(count) for count in tables] or [0] * len(sizes)
         if len(tables) != len(sizes):
             raise ValueError(f"{name}: tables has to have one number for each size")
-        self.suggestions.append(Suggestion(str(name), str(title), text(by), text(about), repo, sizes, texts(extra or ()), text(kind), texts(stems or ()), bool(spread), dict(facts or {}), tables, text(adapter)))
+        self.suggestions.append(Suggestion(str(name), str(title), text(by), text(about), repo, sizes, texts(extra or ()), text(kind), texts(stems or ()), bool(spread), dict(facts or {}), tables, text(adapter), text(warning)))
 
     def neighbour(self, unit, title, free=None):
         """Another program that uses the card, and the command that makes it let go."""

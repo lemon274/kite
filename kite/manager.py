@@ -1423,7 +1423,7 @@ class Manager:
         free = self.card.free + self._ours()
         need = [bytes_ + (700 << 20) for _, _, bytes_, _ in one.sizes]
         fit, best = getting.advised(one, self.kite, self.this_pc())
-        return {"name": one.name, "title": one.title, "by": one.by, "about": one.about, "repo": one.repo, "have": have, "spread": one.spread,
+        return {"name": one.name, "title": one.title, "by": one.by, "about": one.about, "warning": one.warning, "repo": one.repo, "have": have, "spread": one.spread,
                 "best": best,
                 "sizes": [{"title": title, "quant": hub.quant(place), "bytes": bytes_, "text": gb(bytes_), "note": note, "fit": fit[i], "over": max(0, need[i] - free) if free and not one.spread else 0} for i, (title, place, bytes_, note) in enumerate(one.sizes)]}
 
@@ -1471,7 +1471,7 @@ class Manager:
             picks = {"from": self._looked_up(model).get("from", "") if of["carried"] else "", "known": bool(of["makers"]), "asked": bool(self._looked_up(model)),
                      "values": [{"key": key, "title": one.title, "help": one.help, "maker": f"{of['makers'].get(key, one.usual):g}", "own": f"{of['own'][key]:g}" if key in of["own"] else ""} for key in of["takes"] for one in [sampling.VALUES[key]]]}
         return {
-            "id": model.id, "name": model.name, "also": model.also, "title": model.title, "maker": model.maker, "scale": model.scale, "size": model.size, "bytes": model.bytes, "text": gb(model.bytes), "on_disk": model.table, "mixture": bool(model.fact("expert_count", 0)), "file": str(model.path),
+            "id": model.id, "name": model.name, "also": model.also, "title": model.title, "maker": model.maker, "warning": model.warning, "scale": model.scale, "size": model.size, "bytes": model.bytes, "text": gb(model.bytes), "on_disk": model.table, "mixture": bool(model.fact("expert_count", 0)), "file": str(model.path),
             "state": state, "quiet_in": round(run.quiet.when() - self.loop.time()) if run and run.quiet else None, "note": self.notes.get(model.id, ""),
             "loading_for": round(time.monotonic() - run.started) if run and run.state == "starting" else 0, "loads_in": self.facts["loads"].get(model.id, 0),
             "last": self.speeds.get(model.id), "live": self.live.get(run.number) if run else None, "measured": measured, "failed": self.failed.get(model.id),

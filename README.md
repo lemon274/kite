@@ -9,7 +9,7 @@ of them. That is all it does: no chat window, and nothing is ever saved.
 - **Qwen4 35B**, Alibaba's, with a size for a card of 16 GB and one for a card of 8 GB
 - **Agnes 3.1 Flash**, Agnes AI's 42B model for code and tools
 - **Inkling 2 Mini**, Thinking Machines' looped 26B model for code and tools
-- **Ajax 9B**, PewDiePie's, for searching the web and for tools, on a card of 8 GB too
+- **Ajax 9B**, PewDiePie's, for the app [Odysseus](https://github.com/odysseus-dev/odysseus) only
 - any other model llama.cpp can run
 
 Open **Kite** from the app launcher, press **Get it**, and point an app at
@@ -93,7 +93,7 @@ What `setup(kite)` can call:
 | `kite.sampling(kinds, advise)` | The temperature and the like that the maker advises, when that depends on the choices. |
 | `kite.memory(kinds, count)` | How much of the card a chat takes, when Kite's own sum isn't right for it. |
 | `kite.on_request(look)` | Sees each request, and may change `request.body`, also the model's name in it. |
-| `kite.suggest(name, title, ...)` | A model on the first screen. With `facts`, some of what its file says of itself, Kite tells whether it fits the PC. `adapter` names a LoRA file it can't do without. |
+| `kite.suggest(name, title, ...)` | A model on the first screen. With `facts`, some of what its file says of itself, Kite tells whether it fits the PC. `adapter` names a LoRA file it can't do without, and `warning` is said before one gets it. |
 | `kite.neighbour(unit, title, free)` | Another program that uses the card, and the command that makes it let go. |
 
 A mistake in an add-on never stops Kite. What fails is left out: the whole file
@@ -175,8 +175,10 @@ Inkling 2 Mini comes in a size that fits on a card of 16 GB as a whole (UD-IQ3_X
 better one of which a part waits in normal memory there (UD-Q4_K_XL, 17.0 GB). Kite hasn't measured it either.
 
 Ajax 9B is Qwen 3.5 9B with an adapter of 0.3 GB, which Kite gets with it and always uses. Q8_0 takes some 10 GB of
-the card with a context of 32K and wrote 105–115 tokens/s on a card of 16 GB; Q4_K_M is for a card of 8 GB. Its maker trained it
-for the tools of [Odysseus](https://github.com/odysseus-dev/odysseus), and doesn't recommend it for other apps.
+the card with a context of 32K and wrote 105–115 tokens/s on a card of 16 GB; Q4_K_M is for a card of 8 GB.
+
+**Ajax is only for [Odysseus](https://github.com/odysseus-dev/odysseus).** It was trained for the tools of that app, and its maker
+advises against using it in any other. In ordinary chat apps, such as Open WebUI, its tools may not work.
 
 NemoChonk and Qwen4 have a second engine, [Strata](https://github.com/Niko1221/Strata). Under
 Settings, Engine, you choose which one runs it. Strata is a download of 740 MB for NemoChonk and 830 MB for Qwen4, and

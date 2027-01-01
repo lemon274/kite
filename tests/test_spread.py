@@ -243,6 +243,9 @@ class Ajax(World):
         model = self.kite.model("ajax-9b")
         adapter = model.path.with_name("ajax-adapter-f32.gguf")
         self.assertEqual(([one.name for one in self.kite.models()], model.adapter, model.lacks), (["ajax-9b", "tiny-thinker-1b"], adapter, ""))
+        for said in (self.kite._model(model), next(one for one in self.kite.state()["suggestions"] if one["name"] == "ajax-9b")):
+            self.assertIn("Only for the app Odysseus", said["warning"])
+        self.assertEqual(self.kite._model(self.kite.model("tiny-thinker-1b"))["warning"], "")
         _, answer = await self.chat("ajax-9b")
         flags = answer["flags"]
         self.assertTrue(flags[flags.index("--lora") + 1].endswith("/ajax-adapter-f32.gguf"))

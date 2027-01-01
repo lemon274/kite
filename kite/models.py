@@ -30,6 +30,7 @@ class Model:
         self.also = [stem, self.stem, self.title]
         self.maker, self.short = "", False
         self.pictures = None  # the file it needs to look at them
+        self.warning = ""     # what its add-on says one has to know of it
         self.adapter, self.lacks = None, ""   # a LoRA file it can't do without, and the name of one that isn't here
 
     def fact(self, name, fallback=None):
@@ -103,6 +104,7 @@ class Library:
                 if model.path.parent.parts[-2:] == tuple(one.repo.split("/")) or model.stem.lower() in one.stems:
                     model.name, model.title, model.maker, model.short = one.name, one.title, one.by, True
                     model.pictures = model.pictures or next((path for path in pictures if path.name in one.extra), None)
+                    model.warning = one.warning
                     if one.adapter:
                         model.adapter = next((path for path in sorted(adapters, key=lambda path: path.parent != model.path.parent) if path.name == one.adapter), None)
                         model.lacks = "" if model.adapter else one.adapter

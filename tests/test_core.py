@@ -337,6 +337,7 @@ class Looking(unittest.TestCase):
         for text, count in ((one.repo, 2), (f"{one.repo}:all", 2)):
             found = self.look(text)
             self.assertEqual([[item["name"] for item in size["items"]] for size in found["sizes"]], [[file, one.adapter, one.extra[0]] for file, _ in files[:count]], text)
+            self.assertIn("Odysseus", found["warning"])
         self.repo(one.repo, *files[:2])         # without it, it would be another model
         with self.assertRaisesRegex(Problem, "ajax-adapter-f32.gguf isn't on Hugging Face"):
             self.look(one.repo)

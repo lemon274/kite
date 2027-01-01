@@ -90,6 +90,7 @@ ColumnLayout {
                 spacing: 6
                 Words { Layout.fillWidth: true; wrapMode: Text.Wrap; text: tile.one.title ?? ""; font.pixelSize: 20; weight: 600; optical: 20 }
                 Words { Layout.fillWidth: true; text: (tile.one.about ?? "") + ", by " + (tile.one.by ?? "") + "."; wrapMode: Text.Wrap; color: Look.soft; lineHeight: 1.1 }
+                Words { visible: text !== ""; Layout.fillWidth: true; text: tile.one.warning ?? ""; wrapMode: Text.Wrap; font.pixelSize: 13; color: Look.warn; lineHeight: 1.15 }
                 Words {
                     Layout.fillWidth: true
                     Layout.topMargin: 2
@@ -157,6 +158,7 @@ ColumnLayout {
             Words { Layout.fillWidth: true; wrapMode: Text.Wrap; text: page.found?.title ? page.found.title + ", by " + page.found.by : ""; font.pixelSize: 20; weight: 600; optical: 20 }
             Btn { kind: "quiet"; mark: "close"; hint: "Close"; onClicked: page.found = null }
         }
+        Words { visible: text !== ""; Layout.fillWidth: true; Layout.bottomMargin: 6; wrapMode: Text.Wrap; color: Look.warn; text: page.found?.warning ?? "" }
         Words { visible: text !== ""; Layout.fillWidth: true; Layout.bottomMargin: 6; wrapMode: Text.Wrap; color: Look.soft; text: page.found?.mixture ?? "" }
         Words { visible: !!page.found?.missing; Layout.fillWidth: true; Layout.bottomMargin: 6; wrapMode: Text.Wrap; color: Look.warn; text: "There is no " + (page.found?.missing ?? "") + " of it. These are there:" }
         Repeater {

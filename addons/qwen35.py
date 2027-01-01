@@ -21,7 +21,8 @@ def setup(kite):
     # The part that guesses words is one layer more.
     kite.memory(KINDS, count)
 
-    kite.suggest("ajax-9b", "Ajax 9B", by="PewDiePie", kind="qwen35", about="Searches the web and works with tools, and it can look at pictures. 9B, made for the app Odysseus",
+    kite.suggest("ajax-9b", "Ajax 9B", by="PewDiePie", kind="qwen35", about="For searching the web and work with tools in Odysseus, and it can look at pictures. 9B",
+                 warning="Only for the app Odysseus. It was trained for the tools there, and its maker advises against using it in any other app. In ordinary chat apps, such as Open WebUI, its tools may not work.",
                  repo="pewdsiepie/Ajax-9B-GGUF", stems=["ajax-9b", "ajax-base"], adapter="ajax-adapter-f32.gguf", extra=["mmproj-ajax-f16.gguf"],
                  sizes=[("Best answers", "ajax-base-Q8_0.gguf", 9786068640, "Practically the original"),
                         ("Lighter", "ajax-base-Q4_K_M.gguf", 5780098720, "The one its maker tested. For a card of 8 GB")],

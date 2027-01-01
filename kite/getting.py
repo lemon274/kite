@@ -346,7 +346,7 @@ def look(text, kite, pc):
         choice = sizes.index(hub.best(sizes, room))
     needed = {one.adapter for one in suggestions if one.repo == found["repo"]}
     pictures = [file for file in found.get("adapters", []) if file["path"] in needed] + found["pictures"][:1]
-    return {"title": hub.nice_name(found["repo"]), "missing": missing, "by": found["repo"].split("/")[0], "repo": found["repo"], "kind": found["kind"], "best": choice, "mixture": fits.mixture(meta),
+    return {"title": hub.nice_name(found["repo"]), "missing": missing, "by": found["repo"].split("/")[0], "repo": found["repo"], "kind": found["kind"], "warning": next((one.warning for one in suggestions if one.repo == found["repo"]), ""), "best": choice, "mixture": fits.mixture(meta),
             "sizes": [{"title": size["label"], "bits": size["bits"], "note": note_for(size, None if fit[i] else room), "fit": fit[i], "file": size["files"][0]["path"], "bytes": size["bytes"],
                        **about(found["repo"], size["files"][0]["path"], size["bytes"], found.get("weights", 0)),
                        "base": found.get("base", ""), "items": [item(found["repo"], found["commit"], file) for file in size["files"] + pictures]} for i, size in enumerate(sizes)]}
@@ -409,7 +409,7 @@ def suggested(one, kite, pc):
     fit, best = advised(one, kite, pc, there)
     for size, its in zip(sizes, fit):
         size["fit"] = its
-    return {"title": one.title, "by": one.by, "repo": one.repo, "kind": one.kind, "missing": "", "best": best, "mixture": fits.mixture(fits.facts_of(one.kind, one.facts)), "sizes": sizes, "name": one.name}
+    return {"title": one.title, "by": one.by, "repo": one.repo, "kind": one.kind, "missing": "", "best": best, "mixture": fits.mixture(fits.facts_of(one.kind, one.facts)), "sizes": sizes, "name": one.name, "warning": one.warning}
 
 
 def summary(found):

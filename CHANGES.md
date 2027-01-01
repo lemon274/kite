@@ -3,6 +3,10 @@
 Each release has its part here, and what starts with a dash is also shown in
 Kite's Settings. The number is the one in `kite/__init__.py`.
 
+## 1.11
+
+- Ajax 9B says before you get it, and on its page, that it is only for the app Odysseus: its maker advises against using it in any other.
+
 ## 1.10
 
 - Ajax 9B is among the models Kite suggests. PewDiePie made it for searching the web and for work with tools, in the app Odysseus.

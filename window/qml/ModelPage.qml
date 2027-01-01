@@ -44,6 +44,7 @@ ColumnLayout {
                 color: Look.soft
                 text: [page.model.scale, page.model.maker ? "by " + page.model.maker : "", page.model.text, page.model.size, page.model.mixture ? "a mixture of experts" : "", page.seesPictures ? "can look at pictures" : ""].filter(part => part).join(", ")
             }
+            Words { visible: text !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 13; lineHeight: 1.15; color: Look.warn; text: page.model.warning ?? "" }
             RowLayout {
                 Layout.fillWidth: true
                 Layout.topMargin: 4

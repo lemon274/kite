@@ -467,6 +467,26 @@ private slots:
         QVERIFY(says("Installing 1.2. That can take a minute, and then Kite opens again by itself."));
     }
 
+    void whatOneHasToKnowIsSaid() {
+        const QString warning = "Only for the app Odysseus.";
+        open("ready", 1080, 1800);
+        QVERIFY(!says(warning));
+        QVariantMap next = state("ready");
+        for (const char *list : {"suggestions", "models"}) {
+            QVariantList all = next[list].toList();
+            QVariantMap first = all[0].toMap();
+            first["warning"] = warning;
+            all[0] = first;
+            next[list] = all;
+        }
+        kite->show(next);
+        for (const QString &page : {QString("add"), next["models"].toList()[0].toMap()["id"].toString()}) {
+            window->setProperty("open", page);
+            QTest::qWait(30);
+            QVERIFY2(says(warning), qPrintable(page));
+        }
+    }
+
     void addOnsAreOnlyThereWhenOneIsBroken() {
         open("settings", 1080, 1800);
         window->setProperty("open", "settings");

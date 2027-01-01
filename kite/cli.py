@@ -223,8 +223,8 @@ def main(arguments):
         wanted = next((word.partition("=")[2] for word in rest if word.startswith("--size=")), "")
         index = next((i for i, size in enumerate(found["sizes"]) if wanted.lower() in (str(i + 1), size["title"].lower(), (size["quant"] or "").lower())), None) if wanted else found["best"]
         missing = wanted if index is None else "" if wanted else found["missing"]
-        if found["mixture"]:
-            print(found["mixture"])
+        for line_ in filter(None, (found["warning"], found["mixture"])):
+            print(line_)
         for i, size in enumerate(found["sizes"]):
             fit = size["fit"]
             if size["main"] or i == index or missing or "--all" in rest:
