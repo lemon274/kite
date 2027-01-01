@@ -174,26 +174,29 @@ ColumnLayout {
         }
     }
 
-    Card {
-        title: "Add-ons"
+    Card {        // only when one doesn't work: a list of those that do helps nobody
+        id: addons
+        readonly property var broken: (kite.state.addons ?? []).filter(one => one.error)
+        visible: broken.length > 0
+        title: "Add-ons that don't work"
         spacing: 12
         Words {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             lineHeight: 1.15
             color: Look.soft
-            text: "Everything Kite can do with a model is a small file. Put your own in the folder, then press Read again."
+            text: "Kite goes on without them. Change the file, then press Read again."
         }
         Repeater {
-            model: kite.state.addons ?? []
+            model: addons.broken
             RowLayout {
                 id: addon
                 required property var modelData
                 Layout.fillWidth: true
                 spacing: 10
-                Rectangle { Layout.alignment: Qt.AlignTop; Layout.topMargin: 5; implicitWidth: 8; implicitHeight: 8; radius: 4; color: addon.modelData.error ? Look.warn : Look.good }
+                Rectangle { Layout.alignment: Qt.AlignTop; Layout.topMargin: 5; implicitWidth: 8; implicitHeight: 8; radius: 4; color: Look.warn }
                 Words { Layout.preferredWidth: 130; text: addon.modelData.name + (addon.modelData.own ? " (yours)" : ""); elide: Text.ElideRight }
-                Words { Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 13; color: addon.modelData.error ? Look.warn : Look.faint; text: addon.modelData.error || "On" }
+                Words { Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 13; color: Look.warn; text: addon.modelData.error }
             }
         }
         Row {

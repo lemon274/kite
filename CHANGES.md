@@ -7,6 +7,7 @@ Kite's Settings. The number is the one in `kite/__init__.py`.
 
 - Ajax 9B is among the models Kite suggests. PewDiePie made it for searching the web and for work with tools, in the app Odysseus.
 - Kite knows models that come with an adapter, and never runs one without it.
+- Settings no longer lists the add-ons, unless one of them doesn't work.
 
 ## 1.9
 

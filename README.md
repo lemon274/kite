@@ -98,7 +98,7 @@ What `setup(kite)` can call:
 
 A mistake in an add-on never stops Kite. What fails is left out: the whole file
 when it can't be read, one setting when a function of it fails, or one request's
-change. The reason is under Settings, and in `kite status`.
+change. The reason is then under Settings, and in `kite status`.
 
 ## From other devices
 

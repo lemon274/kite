@@ -467,6 +467,21 @@ private slots:
         QVERIFY(says("Installing 1.2. That can take a minute, and then Kite opens again by itself."));
     }
 
+    void addOnsAreOnlyThereWhenOneIsBroken() {
+        open("settings", 1080, 1800);
+        window->setProperty("open", "settings");
+        QVERIFY(says("Add-ons that don't work") && says("mine (yours)") && says("NameError at mine.py:12") && !says("neighbours"));
+        QVariantMap next = state("settings");
+        QVariantList fine;
+        for (const QVariant &one : next["addons"].toList())
+            if (one.toMap()["error"].toString().isEmpty()) fine << one;
+        QVERIFY(!fine.isEmpty());
+        next["addons"] = fine;
+        kite->show(next);
+        QTest::qWait(30);
+        QVERIFY(!says("Add-ons that don't work") && !says("Read again") && !says("Open the folder"));
+    }
+
     void eachEngineHasItsOwnUpdates() {
         open("settings", 1080, 1800);
         window->setProperty("open", "settings");
