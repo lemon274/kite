@@ -656,9 +656,9 @@ class Getting(World):
     async def test_there_is_always_the_download_or_the_model(self):
         real = self.kite.library.scan
 
-        def scan(suggestions=()):
+        def scan(*all_):
             time.sleep(0.2)                                # reading the words of a large model takes a moment
-            return real(suggestions)
+            return real(*all_)
 
         self.kite.library.scan, missing = scan, []
         self.kite.desk.add("new-3b", "New 3B", [self.item("a/New-3B-GGUF", "New-3B-Q8_0.gguf")], None)

@@ -81,6 +81,39 @@ def judge(meta, bytes_, table, pc, chat):
     return told("large", "Too large for this PC.", f"It needs {gb(over)} more than your card has free, and normal memory has no room for that.")
 
 
+def judge_ways(ways, pc):
+    """The same for a model that makes things: its add-on says in which ways it can run."""
+    if not pc.card_total and all(way.card for way in ways):
+        return None
+
+    least = min(ways, key=lambda way: way.card)
+
+    def told(level, text, more="", way=None):
+        return {"level": level, "text": text, "more": more, "context": 0, "card": (way or least).card, "memory": next((way.memory for way in ways if not way.card), 0)}
+
+    def takes(way):
+        if not way.card:
+            return f"Uses {gb(way.memory)} of normal memory."
+        return f"Uses {gb(way.card)} of your card" + (f" and {gb(way.memory)} of normal memory" if way.memory else "") + "."
+
+    def first(card, memory_):
+        return next((way for way in ways if way.card <= card and (not way.memory or way.memory + AIR <= memory_)), None)
+    now = first(pc.card, pc.free)
+    if now and not now.slow:
+        return told("fits", "Fits your PC." if now.memory or not now.card else "Fits on your card.", f"{now.text} {takes(now)}".strip(), now)
+    later = first(pc.card_total - SCREEN, pc.total - DESKTOP)
+    short = later and (f"{gb(pc.card)} of the card" if later.card > pc.card else f"{gb(pc.free)} of normal memory")
+    if later and not later.slow:
+        return told("tight", "Tight fit.", f"{takes(later)} Now {short} is free, so close other programs first{', or it runs slowly' if now else ''}.", later)
+    if now:
+        return told("slow", "Runs, but slowly.", f"{now.text} {takes(now)}".strip(), now)
+    if later:
+        return told("slow", "Runs slowly at best.", f"{later.text} {takes(later)} Now {short} is free, so close other programs first.", later)
+    room, spare = max(0, pc.card_total - SCREEN), max(0, pc.total - DESKTOP - AIR)
+    return told("large", "Too large for this PC. It can't run here.", f"It needs at least {gb(least.card)} of the card, and this one can spare {gb(room)}." if least.card > room
+                else f"It needs {gb(least.memory)} of normal memory, and this PC can spare {gb(spare)} at most.")
+
+
 def largest(pc):
     """The largest models this PC is good for, with other programs closed: {whole, experts}, each {bytes, scale}.
     `whole` is on the card, and `experts` a mixture of them, mostly in normal memory. The scale is in billions of weights."""

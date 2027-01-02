@@ -19,10 +19,15 @@ kite load NAME           put a model on the card (dory-2.0, dory-2.0@4);
 kite unload              take it off again
 kite speed NAME          measure how fast it writes; --engines on each engine it has here
 kite add WHAT            get a model: dory-2.0, glimmer-1.5 or a Hugging Face link
+kite add pictures        what there is for pictures, and what fits this PC;
+                         also music, and speech for speech to text
 kite remove NAME         delete a model's file, or cancel getting it
 kite set NAME KEY VALUE  change a setting, as in: kite set dory-2.0 loops 4;
                          also temperature, top_p, top_k, min_p, repeat_penalty and
                          presence_penalty, where "default" is the maker's value
+kite set after back      after a picture or music the language model comes back,
+                         or with stay it doesn't
+kite set listen card     speech to text on the card when it has room, or processor
 kite network on          let other devices use Kite; off stops it
 kite network key         have them give a key, or a new one; no-key stops that
 kite status              what is going on (--json for everything)
@@ -31,7 +36,10 @@ kite update              update llama.cpp and Strata, and check for a newer Kite
                          with --kite, get that Kite and install it
 kite serve               run Kite without its window, until Ctrl+C
 
-Apps can use Kite while its window is open, and closing it ends everything."""
+Apps can use Kite while its window is open, and closing it ends everything.
+Music is made with ACE Music, https://acemusic.ai, when that is the model you get."""
+KINDS = {"": "Language", "image": "Pictures", "music": "Music", "transcript": "Speech to text"}
+ASKED = {"pictures": "image", "images": "image", "music": "music", "speech": "transcript", "speech-to-text": "transcript"}
 
 
 class Line:
@@ -104,7 +112,7 @@ def show_getting(line, id_, file):
             elif one["engine"] and one["engine"]["step"] == "waiting":
                 parts.append("waiting for the internet")
             elif one["engine"] and one["engine"]["step"] == "engine":
-                parts.append(f"llama.cpp {gb(one['engine']['done'])} of {gb(one['engine']['total'])}")
+                parts.append(f"{one['engine']['title'] or 'its engine'} {gb(one['engine']['done'])} of {gb(one['engine']['total'])}")
             if one["left"]:
                 parts.append(f"{max(1, round(one['left'] / 60))} min left")
             print("\r\033[K" + ", ".join(parts or ["checking"]), end="", flush=True)
@@ -165,16 +173,21 @@ def main(arguments):
         return window(rest)
     if what not in ("list", "load", "unload", "speed", "add", "remove", "set", "network", "status", "reload", "update"):
         raise SystemExit(f"Kite doesn't know “{what}”.\n\n{HELP}")
-    if len(rest) < {"load": 1, "speed": 1, "add": 1, "remove": 1, "set": 3}.get(what, 0) or what == "network" and rest not in ([], ["on"], ["off"], ["key"], ["no-key"]):
+    if len(rest) < {"load": 1, "speed": 1, "add": 1, "remove": 1, "set": 2 if rest[:1] in (["after"], ["listen"]) else 3}.get(what, 0) or what == "network" and rest not in ([], ["on"], ["off"], ["key"], ["no-key"]):
         raise SystemExit(HELP)
     line = Line()
     if what in ("list", "status"):
         state = line.ask(do="state")
         if "--json" in rest:
             return print(json.dumps(state, indent=1, ensure_ascii=False))
-        for model in state["models"]:
+        kinds = [kind for kind in KINDS if any(model["makes"] == kind for model in state["models"])]
+        for kind, model in [(kind, model) for kind in kinds for model in [None, *(model for model in state["models"] if model["makes"] == kind)]]:
+            if not model:
+                if kinds != [""]:
+                    print(f"{'' if kind == kinds[0] else chr(10)}{KINDS[kind]}")
+                continue
             mark = "●" if model["state"] not in ("off",) else "○"
-            print(f"{mark} {model['name']:28} {model['text']:>8}  {model['title']}{' ' + model['size'] if model['size'] else ''}, {model['state'] if model['state'] != 'off' else 'not on the card'}")
+            print(f"{mark} {model['name']:28} {model['text']:>8}  {model['title']}{' ' + model['size'] if model['size'] else ''}, {(model['state'] if not model['makes'] or model['state'] != 'writing' else 'at work') if model['state'] != 'off' else 'not in memory' if model.get('on_processor') else 'not on the card'}")
         for one in state["getting"]:
             print(f"↓ {one['name']:28} {gb(one['done'])} of {gb(one['total'])}{', paused' if one['paused'] else ''}{', ' + one['error'] if one['error'] else ''}")
         if not state["models"] and not state["getting"]:
@@ -215,6 +228,11 @@ def main(arguments):
                 print(f"{title:12} {speed} tokens a second")
         else:
             print(f"{line.ask(do='measure', model=model)['speed']} tokens a second")
+    elif what == "add" and len(rest) == 1 and rest[0].lower() in ASKED:
+        for one in line.ask(do="state")["studio"][ASKED[rest[0].lower()]]:
+            size = one["sizes"][one["best"]]
+            print(f"{'▸' if one['advised'] else ' '} {one['name']:22} {one['title']}, {size['text']}. {size['fit']['text'] if size['fit'] else ''}{' It is here.' if one['have'] else ''}\n  {'':22} {one['about']}. {one['warning']}".rstrip())
+        print("\nGet one with kite add and its name. ▸ is the best one for this PC.")
     elif what == "add":
         found = line.ask(do="look", text=" ".join(word for word in rest if not word.startswith("--")))
         if "list" in found:
@@ -257,6 +275,9 @@ def main(arguments):
                 return print(f"{coming[0]['title']} isn't coming any more.")
         done = line.ask(do="remove", model=name_and_choices(line, name)[0])
         print(f"{done['title']} is removed. " + (f"In ten seconds {done['freed']} is free. To keep it after all, press Undo in Kite." if line.ask(do="state")["stays"] else f"{done['freed']} is free."))
+    elif what == "set" and rest[0] in ("after", "listen"):
+        line.ask(do="change", key=rest[0], value=rest[1])
+        print("Done.")
     elif what == "set":
         line.ask(do="set", model=name_and_choices(line, rest[0])[0], key=rest[1], value=" ".join(rest[2:]))
         print("Done.")

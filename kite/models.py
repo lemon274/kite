@@ -16,6 +16,9 @@ PLAIN = {"instruct", "model", "chat", "base", "mini", "small", "large", "nano", 
 
 
 class Model:
+    media = None              # what its add-on says of it, when it makes pictures or music
+    makes = ""
+
     def __init__(self, path, files, meta):
         self.path, self.files, self.meta = Path(path), files, meta
         self.bytes = sum(file.stat().st_size for file in files)
@@ -63,11 +66,33 @@ class Model:
         return (found[1] if found else label if re.fullmatch(r"[\d.]+[BM]", label) else "").upper()
 
 
-class Library:
-    def __init__(self, folders):
-        self.folders, self.models, self.known, self.troubles = folders, [], {}, []
+class Maker(Model):
+    """A model that makes pictures or music, or writes down speech. It may have several files, and some of them other models use too."""
 
-    def scan(self, suggestions=()):
+    def __init__(self, media, size, place):
+        self.media, self.ways, self.makes, self.kind = media, size.ways, media.makes, media.kind
+        self.roles = {role: place(file) for role, (file, _) in size.files.items()}
+        self.files = list(dict.fromkeys(self.roles.values()))
+        self.path, self.meta = self.files[0], {}
+        self.bytes = sum(file.stat().st_size for file in self.files)
+        self.id = hashlib.sha1(f"{media.makes}/{media.name}/{size.label}".encode()).hexdigest()[:12]
+        self.name, self.title, self.stem, self.size, self.maker, self.short = media.name, media.title, media.name, size.label, media.by, True
+        self.also, self.warning = [media.name, media.title], ""
+        self.pictures, self.adapter, self.lacks = None, None, ""
+
+
+def media_place(folder, place):
+    """Where a file of a media model is kept: owner/repo/its name, without the folders in between."""
+    owner, repo, *_, name = place.split("/")
+    return folder / owner / repo / name
+
+
+class Library:
+    def __init__(self, folders, media_folder=None):
+        self.folders, self.models, self.known, self.troubles = folders, [], {}, []
+        self.media_folder = media_folder
+
+    def scan(self, suggestions=(), media=()):
         """Slow the first time a file is seen; run it on the side."""
         found, pictures, adapters, troubles, seen = [], [], [], [], set()
         for folder in self.folders:
@@ -109,6 +134,12 @@ class Library:
                         model.adapter = next((path for path in sorted(adapters, key=lambda path: path.parent != model.path.parent) if path.name == one.adapter), None)
                         model.lacks = "" if model.adapter else one.adapter
                     break
+        for one in media if self.media_folder else ():
+            for size in one.sizes:
+                try:
+                    found.append(Maker(one, size, lambda place: media_place(self.media_folder, place)))
+                except OSError:                  # not all of it is here
+                    continue
         taken, given = {}, set()
         for model in found:
             taken.setdefault(model.name, []).append(model)

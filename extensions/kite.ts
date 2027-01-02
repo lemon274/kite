@@ -69,16 +69,16 @@ async function find(signal?: AbortSignal) {
 		if (answer.status === 401) throw new Error(`The Kite at ${elsewhere} asks for its key. Set KITE_KEY to the one in its settings.`);
 		if (!answer.ok) return undefined;
 		// A Kite before 1.7 tells only the names.
-		const { data } = (await answer.json()) as { data: { id: string; name?: string; context_length?: number; thinking?: string[]; architecture?: { input_modalities?: string[] } }[] };
+		const { data } = (await answer.json()) as { data: { id: string; name?: string; context_length?: number; thinking?: string[]; architecture?: { input_modalities?: string[]; output_modalities?: string[] } }[] };
 		return data
-			.filter(({ id }) => !id.includes("@"))
+			.filter(({ id, architecture }) => !id.includes("@") && (architecture?.output_modalities ?? ["text"]).includes("text")) // not those that make pictures or music
 			.map((one) => entry(one.id, one.name || one.id, one.context_length, one.thinking?.length ? one.thinking : undefined, one.architecture?.input_modalities?.includes("image")));
 	}
 	const state = await ask(signal);
 	closed = state?.stays === false;
 	if (!state) return undefined;
 	return state.models
-		.filter((model: any) => !model.error)
+		.filter((model: any) => !model.error && !model.makes)
 		.map((model: any) => {
 			const setting = (key: string) => model.settings.find((one: any) => one.key === key);
 			const context = number(setting("context")?.value ?? "");

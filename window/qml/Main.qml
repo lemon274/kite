@@ -17,7 +17,16 @@ T.ApplicationWindow {
     property string kept: ""      // the model in view after the download to follow went away
     property real scrolled: 0
     property string said: ""
-    readonly property var models: kite.state.models ?? []
+    // What models are for. Everything in the window is in this order.
+    readonly property alias kinds: sorts.list
+    Stable {
+        id: sorts
+        from: [{ "key": "", "title": "Language" }, { "key": "image", "title": "Pictures" }, { "key": "music", "title": "Music" }, { "key": "transcript", "title": "Speech to text" }]
+            .filter(one => !one.key || (kite.state.studio?.[one.key] ?? []).length || (kite.state.models ?? []).some(model => model.makes === one.key))
+    }
+    property string adding: ""    // the kind to choose from on the page for adding one
+    readonly property var models: [].concat(...kinds.map(kind => (kite.state.models ?? []).filter(one => (one.makes ?? "") === kind.key)))
+    readonly property alias roomy: content.wide
     readonly property var coming: kite.state.getting ?? []
     readonly property alias modelIds: ids.list
     readonly property alias gettingIds: gets.list
@@ -55,6 +64,7 @@ T.ApplicationWindow {
             open = shown;
     }
     function show_(what: string): void { menu.close(); open = what; if (what.startsWith("getting:")) { kept = ""; awaited = getting_(what.slice(8)).file ?? ""; } }
+    function add(makes: string): void { adding = makes; show_("add"); }
     function follow(id: string, file: string): void { kept = ""; awaited = file; open = "getting:" + id; }
     function say(text: string): void { said = text; quiet.restart(); }
     // Problems with a card of their own are "shown"; the rest is said at the foot.
@@ -235,13 +245,14 @@ T.ApplicationWindow {
                         here: win.kind === "model" && !win.model(win.shown).error
                         name: win.kind === "model" ? win.model(win.shown).name ?? "" : win.getting_(win.shown.slice(8)).name ?? ""
                         choices: win.kind === "model" ? (win.model(win.shown).settings ?? []).find(one => one.names) ?? null : null
+                        makes: (win.kind === "model" ? win.model(win.shown).makes : win.getting_(win.shown.slice(8)).makes) ?? ""
                     }
                 }
             }
         }
         Component { id: modelPage; ModelPage { model: win.model(win.shown); wide: content.wide } }
         Component { id: gettingPage; GettingPage { one: win.getting_(win.shown.slice(8)); wide: content.wide } }
-        Component { id: addPage; AddPage { wide: content.wide } }
+        Component { id: addPage; AddPage { wide: content.wide; makes: win.adding } }
         Component { id: settingsPage; SettingsPage { wide: content.wide } }
 
         // The service starts within a moment; only a longer wait is worth a word.

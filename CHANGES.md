@@ -3,6 +3,15 @@
 Each release has its part here, and what starts with a dash is also shown in
 Kite's Settings. The number is the one in `kite/__init__.py`.
 
+## 2.0
+
+- Kite makes pictures and music and writes down speech. Under Add a model there are four kinds: Language, Pictures, Music and Speech to text.
+- All of this is only for Linux so far. On Windows Kite still runs language models only.
+- For each there are several models and sizes. Kite marks the best one for your PC, and says it of those that are too large for it.
+- Apps send a prompt and get a picture or a song, or send a recording and get its text. Pictures and speech work like OpenAI's API. The README has all of it.
+- For work that takes a while, apps can ask how far it is and how long it still takes, and stop it.
+- A chat is never cut off for a picture or a song, nor the other way round. You or your app choose whether the language model comes back afterwards. Speech to text runs on the processor, so the card stays free.
+
 ## 1.11
 
 - Ajax 9B says before you get it, and on its page, that it is only for the app Odysseus: its maker advises against using it in any other.

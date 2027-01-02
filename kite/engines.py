@@ -11,15 +11,17 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import tarfile
 import threading
 import time
 import uuid
+import zipfile
 from pathlib import Path
 
 from . import hub, sandbox
-from .addons import Git, Release
+from .addons import Git, Release, Written
 from .common import Problem, read_json, where, write_json
 
 CUDA = Path("/opt/cuda")
@@ -92,6 +94,8 @@ async def install(paths, engine, stop, tell, chosen=""):
         program = next((file for file in work.rglob(engine.source.program) if file.is_file()), None)
         if not program:
             raise Problem(f"There is no program called {engine.source.program} in it.")
+        if engine.makes:
+            await _starts(work, program.relative_to(work))
         facts = {"version": version, "program": str(program.relative_to(work)), "kinds": kinds, "flags": await _flags(work, program.relative_to(work)) if engine.llama else []}
         write_json(work / "kite.json", facts)
         shutil.rmtree(final, ignore_errors=True)
@@ -147,8 +151,54 @@ async def _flags(folder, program):
     return found
 
 
+async def _starts(folder, program):
+    """Whether it runs at all: a library it can't find would only show when a model loads."""
+    run = await asyncio.create_subprocess_exec(
+        *sandbox.wrap([Path("/engine") / program, "--help"], read=[(folder, "/engine")], card=True, env=_surroundings(program)),
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    text, _ = await run.communicate()
+    if run.returncode:
+        raise Problem("The engine is here, but it doesn't start on this PC.", detail=text.decode(errors="replace")[-2000:])
+
+
 def _kinds(text):
     return sorted(set(re.findall(r'\{\s*LLM_ARCH_\w+,\s*"([^"]+)"\s*\}', text)) - {"(unknown)"})
+
+
+def _unpack(archive, folder):
+    if str(archive).endswith(".zip"):
+        return _unzip(archive, folder)
+    with tarfile.open(archive) as tar:
+        tar.extractall(folder, filter="data")
+
+
+def _unzip(archive, folder):
+    """Python's own way forgets which files are programs, and makes a text file of each link."""
+    links = []
+    with zipfile.ZipFile(archive) as file:
+        for one in file.infolist():
+            mode = one.external_attr >> 16
+            if stat.S_ISLNK(mode):
+                links.append((folder / one.filename, file.read(one).decode()))
+                continue
+            path = Path(file.extract(one, folder))       # it leaves out .. and a / at the start by itself
+            if not one.is_dir():
+                path.chmod(0o755 if mode & 0o100 else 0o644)
+    for place, target in links:          # last, so nothing is written through one
+        if "/" in target or ".." in place.relative_to(folder).parts or not (place.parent / target).exists() and target not in {link.name for link, _ in links}:
+            raise Problem("There is a link in this engine that leads somewhere else, so Kite doesn't use it.")
+        place.unlink(missing_ok=True)
+        place.symlink_to(target)
+
+
+def _libraries(archive, folder):
+    """Only the libraries out of a package for Python, which is a zip file too."""
+    with zipfile.ZipFile(archive) as file:
+        for one in file.infolist():
+            name = one.filename.rsplit("/", 1)[-1]
+            if re.fullmatch(r"lib[\w+-]+\.so[.\d]*", name):
+                with file.open(one) as here, open(folder / name, "wb") as there:
+                    shutil.copyfileobj(here, there, 1 << 20)
 
 
 def _download(paths, source, version, work, stop, tell):
@@ -159,14 +209,18 @@ def _download(paths, source, version, work, stop, tell):
         if not asset or not str(asset.get("digest", "")).startswith("sha256:"):
             raise Problem(f"{source.repo} {version} has no version for this PC.")
         wanted.append(asset)
-    total, before = sum(one["size"] for one in wanted), 0
+    total, before = sum(one["size"] for one in wanted) + sum(count for _, count, _ in source.beside), 0
     for one in wanted:
         archive = hub.fetch(one["browser_download_url"], paths.engines / one["name"], one["size"], one["digest"][7:], stop,
                             lambda what, done, before=before: tell("engine", before + done, total))
-        with tarfile.open(archive) as tar:
-            tar.extractall(work if source.whole else work / ".out", filter="data")
+        _unpack(archive, work if source.whole else work / ".out")
         archive.unlink()
         before += one["size"]
+    for address, count, digest in source.beside:
+        archive = hub.fetch(address, paths.engines / address.rsplit("/", 1)[-1], count, digest, stop, lambda what, done, before=before: tell("engine", before + done, total))
+        _libraries(archive, work)
+        archive.unlink()
+        before += count
     if source.whole:
         return []
     for top in (work / ".out").iterdir():       # llama-b…/ and cudart-…/lib/
@@ -255,7 +309,7 @@ async def _build(source, work, stop, tell):
 REASONS = [  # what llama.cpp says when a model doesn't load, and what it means
     (r"unknown model architecture|unsupported model architecture|unknown projector type", "This model is newer than this version of llama.cpp. Update llama.cpp in Settings."),
     (r"not within the file bounds|invalid magic|failed to read (?:magic|key-value|tensor)|wrong number of tensors|missing tensor", "The model's file is damaged or incomplete. Remove it and get it again."),
-    (r"cudaMalloc failed|unable to allocate CUDA|failed to allocate compute|failed to create context|failed to initialize the context|out of memory", "The graphics card is too full for it."),
+    (r"CUDA error: out of memory|cudaMalloc failed|unable to allocate CUDA|failed to allocate compute|failed to create context|failed to initialize the context|out of memory", "The graphics card is too full for it."),
     (r"failed to allocate buffer|cannot allocate memory", "There isn't enough normal memory for it."),
     (r"chat template parsing error", "The model's own chat template has an error, so llama.cpp refuses it."),
     (r"failed to load multimodal model", "Its picture part doesn't fit this version of llama.cpp. Switch Pictures off, or update llama.cpp in Settings."),
@@ -278,13 +332,19 @@ class Running:
         self.words = 0               # written since it was loaded
         self.measuring = self.wish = self.given_up = False   # wish: it is to leave
         self.loads, self.had = set(), set()
+        self.stopped = float("-inf")  # when an app last had it stop in the middle of its work
+        self.texts = {}              # files it wants beside its socket
 
     def command(self):
         """llama-server's command line, and the files it must be shown."""
         flags, read = {**ALWAYS, **self.flags}, [(self.build.folder, "/engine")] + [(file, f"/model/{file.name}") for file in self.model.files]
         line = [f"/engine/{self.build.program}"]
         if self.engine.command:
-            for i, word in enumerate(self.engine.command(f"/model/{self.model.files[0].name}", "/run/kite/e.sock", self.flags)):
+            files = {role: f"/model/{file.name}" for role, file in self.model.roles.items()} if self.model.makes else f"/model/{self.model.files[0].name}"
+            for i, word in enumerate(self.engine.command(files, "/run/kite/e.sock", self.flags)):
+                if isinstance(word, Written):
+                    self.texts[word.name] = word.text
+                    word = f"/run/kite/{word.name}"
                 if isinstance(word, Path):      # a file of the add-on's own
                     read.append((word, f"/more/{i}/{word.name}"))
                     word = f"/more/{i}/{word.name}"
@@ -309,10 +369,12 @@ class Running:
         self.folder = running / f"{self.number}-{uuid.uuid4().hex[:8]}"
         self.folder.mkdir(mode=0o700)
         line, read = self.command()
+        for name, text in self.texts.items():
+            (self.folder / name).write_text(text)
         out, write_out = os.pipe()
         about, write_about = os.pipe()
         try:
-            wrapped = sandbox.wrap(line, read=read, write=[(self.folder, "/run/kite")], card=True, env=_surroundings(self.build.program))
+            wrapped = sandbox.wrap(line, read=read, write=[(self.folder, "/run/kite")], card=not self.model.makes or self.need["total"] > 0, env={**_surroundings(self.build.program), **self.engine.env})
             wrapped[1:1] = ["--info-fd", str(write_about)]
             # On the main thread, always: the sandbox ends with the thread that started it.
             self.process = await asyncio.create_subprocess_exec(*wrapped, stdin=subprocess.DEVNULL, stdout=write_out, stderr=write_out, pass_fds=[write_about],
@@ -369,18 +431,25 @@ class Running:
             if self.gone.is_set() or self.state != "starting":
                 raise self.why()
             try:
-                if await self.get("/health") is not None:
+                if await self.get(self.engine.ready) is not None:
+                    if self.engine.warm and await self.get(*self.engine.warm) is None:
+                        await asyncio.wait_for(self.gone.wait(), 20)       # it ended over that
+                        raise self.why()
                     return
             except (OSError, asyncio.IncompleteReadError, asyncio.TimeoutError, ValueError):
                 pass
             await asyncio.sleep(0.15)
 
-    async def get(self, path):
-        """Asks the engine itself; nothing until it is ready."""
+    async def get(self, path, body=None):
+        """Asks the engine itself; nothing until it is ready. With a body, it has it do something made up."""
         reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(str(self.socket)), 5)
         try:
-            writer.write(f"GET {path} HTTP/1.1\r\nHost: kite\r\nConnection: close\r\n\r\n".encode())
-            data = await asyncio.wait_for(reader.read(-1), 10)
+            raw = b"" if body is None else json.dumps(body).encode()
+            about = f"Content-Type: application/json\r\nContent-Length: {len(raw)}\r\n" if raw else ""
+            writer.write(f"{'POST' if raw else 'GET'} {path} HTTP/1.1\r\nHost: {'localhost' if self.engine.makes else 'kite'}\r\n{about}Connection: close\r\n\r\n".encode() + raw)
+            data = await asyncio.wait_for(reader.read(-1), 600 if raw else 10)
+            if raw:
+                return {} if data else None
         finally:
             writer.close()
         first, _, body = data.partition(b"\r\n\r\n")
@@ -390,7 +459,7 @@ class Running:
         text = "\n".join(self.output)
         for pattern, reason in REASONS:
             if re.search(pattern, text, re.IGNORECASE):
-                return Problem(reason, detail=text[-3000:])
+                return Problem(reason if self.engine.llama else reason.replace("llama.cpp", self.engine.title), detail=text[-3000:])
         if self.state == "leaving":
             return Problem("It was stopped before it was ready.")
         return Problem("Its program stopped while it was loading.", detail=text[-3000:])

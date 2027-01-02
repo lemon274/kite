@@ -5,6 +5,9 @@ import QtQuick.Layouts
 ColumnLayout {
     id: page
     property bool wide: false
+    property string makes: ""   // the kind of model to choose from
+    onMakesChanged: { found = null; problem = ""; }
+    readonly property var offers: makes ? kite.state.studio?.[makes] ?? [] : kite.state.suggestions ?? []
     property var found: null    // what a link or name led to
     property int size: 0
     property bool all: false    // every size, not only the ones worth reading about
@@ -53,11 +56,28 @@ ColumnLayout {
     function start(): void { field.forceActiveFocus(); }
 
     Title { Layout.fillWidth: true; text: "What do you want to run?" }
+    Choice {
+        visible: win.kinds.length > 1
+        room: page.width
+        options: win.kinds.map(one => ({ "label": one.title, "value": one.key }))
+        value: page.makes
+        onPicked: value => win.adding = value
+    }
+    Words {
+        visible: text !== ""
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        color: Look.soft
+        lineHeight: 1.15
+        text: ({ "image": "Apps send a few words and get a picture back. The best one that fits this PC is marked.",
+                 "music": "Apps send a few words, and lyrics if they like, and get a song back. The best one that fits this PC is marked.",
+                 "transcript": "Apps send a recording and get back what is said in it. These run on the processor, so your card stays free for the others." })[page.makes] ?? ""
+    }
     Words {
         // What this PC is good for, whatever is open now. Each size says by itself whether it fits at this moment.
         readonly property var most: kite.state.largest ?? null
         function upTo(one: var): string { return Math.round(one.bytes / 1073741824) + " GB, about " + one.scale + "B"; }
-        visible: !!most
+        visible: !!most && !page.makes
         Layout.fillWidth: true
         Layout.topMargin: -12
         wrapMode: Text.Wrap
@@ -76,20 +96,21 @@ ColumnLayout {
         columnSpacing: 12
         rowSpacing: 12
         uniformCellWidths: true
-        Stable { id: names; from: (kite.state.suggestions ?? []).map(one => one.name) }
+        Stable { id: names; from: page.offers.map(one => one.name) }
         Repeater {
             model: names.list
             Card {
                 id: tile
                 required property string modelData
-                readonly property var one: (kite.state.suggestions ?? []).find(one => one.name === modelData) ?? ({ "sizes": [] })
+                readonly property var one: page.offers.find(one => one.name === modelData) ?? ({ "sizes": [] })
                 readonly property var first: one.sizes[one.best ?? 0] ?? ({})
                 readonly property var here: win.models.find(model => model.name.split(":")[0] === one.name) ?? null
                 readonly property var coming: win.coming.find(other => other.name === one.name) ?? null
                 Layout.fillHeight: true
                 spacing: 6
+                Words { visible: !!tile.one.advised; text: "Best for this PC"; font.pixelSize: 12; weight: 600; color: Look.good }
                 Words { Layout.fillWidth: true; wrapMode: Text.Wrap; text: tile.one.title ?? ""; font.pixelSize: 20; weight: 600; optical: 20 }
-                Words { Layout.fillWidth: true; text: (tile.one.about ?? "") + ", by " + (tile.one.by ?? "") + "."; wrapMode: Text.Wrap; color: Look.soft; lineHeight: 1.1 }
+                Words { Layout.fillWidth: true; text: (tile.one.about ?? "") + (page.makes ? ". By " : ", by ") + (tile.one.by ?? "") + "."; wrapMode: Text.Wrap; color: Look.soft; lineHeight: 1.1 }
                 Words { visible: text !== ""; Layout.fillWidth: true; text: tile.one.warning ?? ""; wrapMode: Text.Wrap; font.pixelSize: 13; color: Look.warn; lineHeight: 1.15 }
                 Words {
                     Layout.fillWidth: true
@@ -107,8 +128,17 @@ ColumnLayout {
                     wrapMode: Text.Wrap
                     font.pixelSize: 13
                     lineHeight: 1.15
-                    color: full || !fit && tile.first.over > 0 ? Look.warn : page.tone(fit)
-                    text: full ? "The disk has no room for it." : fit ? fit.text : tile.first.over > 0 ? Say.size(tile.first.over) + " more than is free on the card now. That part runs from normal memory, so it writes slower." : ""
+                    color: full && fit?.level !== "large" || !fit && tile.first.over > 0 ? Look.warn : page.tone(fit)
+                    text: page.makes && fit?.level === "large" ? fit.text + " " + fit.more : full ? "The disk has no room for it." : fit ? fit.text : tile.first.over > 0 ? Say.size(tile.first.over) + " more than is free on the card now. That part runs from normal memory, so it writes slower." : ""
+                }
+                RowLayout {
+                    visible: !!tile.one.licence
+                    Layout.fillWidth: true
+                    spacing: 12
+                    Words { text: "Licence: " + (tile.one.licence ?? ""); font.pixelSize: 13; color: Look.faint }
+                    Link { visible: !!tile.one.address && (tile.one.credit ?? []).length < 2; Layout.topMargin: 4; text: "Read it"; onClicked: kite.openOutside(tile.one.address) }
+                    Link { visible: (tile.one.credit ?? []).length > 1; Layout.topMargin: 4; text: tile.one.credit?.[0] ?? ""; onClicked: kite.openOutside(tile.one.credit[1]) }
+                    Item { Layout.fillWidth: true }
                 }
                 Item { Layout.fillHeight: true }
                 Row {
@@ -116,7 +146,7 @@ ColumnLayout {
                     spacing: 8
                     Btn { visible: !tile.one.have && !!tile.coming; text: "Show it"; onClicked: win.show_("getting:" + tile.coming.id) }
                     Btn { visible: !!tile.one.have && !!tile.here; text: "Open"; onClicked: win.show_(tile.here.id) }
-                    Btn { visible: !tile.one.have && !tile.coming; kind: "strong"; text: "Get it"; enabled: !page.busy; onClicked: page.look(tile.one.name, value => page.get(value, value.best)) }
+                    Btn { visible: !tile.one.have && !tile.coming; kind: page.makes && ["large", "slow"].includes(tile.first.fit?.level) ? "plain" : "strong"; text: page.makes && tile.first.fit?.level === "large" ? "Get it anyway" : "Get it"; enabled: !page.busy; onClicked: page.look(tile.one.name, value => page.get(value, value.best)) }
                     Btn { text: tile.one.have ? "Get another size" : "Other sizes"; enabled: !page.busy; onClicked: page.look(tile.one.name, null) }
                 }
             }
@@ -124,6 +154,7 @@ ColumnLayout {
     }
 
     Card {
+        visible: !page.makes
         title: "Something else"
         spacing: 12
         RowLayout {
@@ -233,7 +264,7 @@ ColumnLayout {
         }
         Link {
             // What is suggested are the few that suit most people. Its maker may have twenty.
-            visible: !!page.found?.name && !!result.sizes[0]?.from
+            visible: !!page.found?.name && !page.found?.makes && !!result.sizes[0]?.from
             Layout.topMargin: 4
             Layout.leftMargin: 14
             text: "Every size its maker has"

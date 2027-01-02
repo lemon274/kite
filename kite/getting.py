@@ -21,7 +21,7 @@ class Getting:
         self.paused, self.error, self.detail = facts.get("paused", False), "", ""
         self.stop, self.task = threading.Event(), None
         self.done, self.what, self.marks = 0, "getting", []
-        self.step, self.step_done, self.step_total, self.step_marks = "", 0, 0, []
+        self.step, self.step_done, self.step_total, self.step_marks, self.runs_on = "", 0, 0, [], ""
 
     def facts(self):
         return {"id": self.id, "name": self.name, "title": self.title, "items": self.items, "engine": self.engine, "paused": self.paused}
@@ -51,7 +51,7 @@ class Getting:
     def show(self):
         return {"id": self.id, "name": self.name, "title": self.title, "file": self.file, "paused": self.paused, "error": self.error, "detail": self.detail,
                 "done": self.done, "total": self.total, "what": self.what, "rate": round(self.rate()), "left": self.left(),
-                "engine": {"step": self.step, "done": self.step_done, "total": self.step_total} if self.step else None}
+                "engine": {"step": self.step, "done": self.step_done, "total": self.step_total, "title": self.runs_on} if self.step else None}
 
 
 class Desk:
@@ -62,7 +62,7 @@ class Desk:
         for facts in read_json(manager.paths.downloads, []):
             try:
                 one = Getting(facts)
-                if all(re.fullmatch(r"[\w .+()-]+\.gguf", item["name"]) and re.fullmatch(r"[\w.-]+/[\w.-]+", item["repo"]) for item in one.items):
+                if all(re.fullmatch(r"[\w .+()-]+\.(?:gguf|safetensors|json)", item["name"]) and re.fullmatch(r"[\w.-]+/[\w.-]+", item["repo"]) for item in one.items):
                     self._keep(one)
             except (KeyError, TypeError):
                 continue
@@ -90,7 +90,7 @@ class Desk:
                     one.items, one.engine = items, engine
                 self.start(one)
                 return one
-        hub.room_for(self.manager.paths.models, sum(item["size"] for item in items))
+        hub.room_for(self.manager.paths.models, sum(item["size"] for item in items if not self.place(item).exists()))
         one = Getting({"name": name, "title": title, "items": items, "engine": engine})
         self._keep(one)
         self.start(one)
@@ -138,7 +138,7 @@ class Desk:
         return any(isinstance(mark, tuple) and mark[0] == key for mark in self.under_way)
 
     def place(self, item):
-        return self.manager.paths.models / item["repo"] / item["name"]
+        return (self.manager.paths.media if item.get("media") else self.manager.paths.models) / item["repo"] / item["name"]
 
     def places(self):
         return {self.place(item) for one in self.all.values() for item in one.items}
@@ -205,6 +205,8 @@ class Desk:
         self.manager.changed_from_thread()
 
     async def _engine(self, one):
+        one.runs_on = self.manager.engine_by_key(one.engine).title
+
         def tell(step, done, total):
             now = time.monotonic()
             if step != one.step:
@@ -295,6 +297,46 @@ def judged(kite, kind, meta, sizes, pc):
         return [None] * len(sizes)
 
 
+def media_look(one, pc, size=None):
+    """A model for pictures or music, with its exact files looked up: in the form look() gives."""
+    wanted = {}
+    for each in one.sizes:
+        for place, _ in each.files.values():
+            repo, path = "/".join(place.split("/")[:2]), "/".join(place.split("/")[2:])
+            wanted.setdefault(repo, {})[path] = None
+    with ThreadPoolExecutor(6) as several:
+        known = dict(zip(wanted, several.map(lambda repo: hub.exactly(repo, wanted[repo]), wanted)))
+    sizes = []
+    for each in one.sizes:
+        items = []
+        for place, _ in each.files.values():
+            repo, path = "/".join(place.split("/")[:2]), "/".join(place.split("/")[2:])
+            items.append({**item(repo, known[repo][0], known[repo][1][path]), "media": True})
+        sizes.append({"title": each.title, "note": each.note, "file": items[0]["path"], "bytes": sum(part["size"] for part in items), "items": items, "fit": fits.judge_ways(each.ways, pc), **about(items[0]["repo"], items[0]["path"], 0, 0), "quant": each.label})
+    best = media_best(one, pc)
+    if size is not None:
+        best = size
+    return {"title": one.title, "by": one.by, "repo": one.name, "kind": one.kind, "missing": "", "best": best, "mixture": "", "sizes": sizes, "name": one.name, "warning": one.terms, "makes": one.makes, "licence": one.licence, "address": one.address}
+
+
+def media_best(one, pc):
+    """The best size that runs here; they go from the best to the smallest. Else the smallest, which comes closest."""
+    fit = [fits.judge_ways(each.ways, pc) if each.advise else None for each in one.sizes]
+    for level in ("fits", "tight", "slow"):
+        if (at := next((i for i, each in enumerate(fit) if each and each["level"] == level), None)) is not None:
+            return at
+    return len(one.sizes) - 1
+
+
+def advised_media(models, pc):
+    """The name of the one to get on this PC: the best of those that fit, else of those that run at all."""
+    fit = {one.name: [fits.judge_ways(each.ways, pc) for each in one.sizes] for one in models if one.advise}
+    for level in ("fits", "tight", "slow"):
+        if ours := [one for one in models if one.advise and any(each and each["level"] == level for each in fit[one.name])]:
+            return max(ours, key=lambda one: one.rank).name
+    return ""
+
+
 def look(text, kite, pc):
     """What the user may mean. `kite` is what the add-ons brought, and `pc` a fits.PC. Runs in a thread; needs the internet."""
     suggestions, room = kite.suggestions, pc.card or 8 << 30
@@ -304,6 +346,11 @@ def look(text, kite, pc):
         wanted = None
     file = wanted.rsplit("/", 1)[-1].lower() if (wanted or "").lower().endswith(".gguf") else ""
     plain = re.sub(r"[^a-z0-9.]+", "-", (repo.split("/")[1] if repo else text).lower()).strip("-")
+    for one in kite.media_models:
+        name, _, size = text.strip().lower().partition(":")
+        labels = [each.label.lower() for each in one.sizes]
+        if re.sub(r"[^a-z0-9.]+", "-", name).strip("-") in (one.name, re.sub(r"[^a-z0-9.]+", "-", one.title.lower())) and (not size or size in labels):
+            return media_look(one, pc, labels.index(size) if size else None)
     for one in suggestions if not every else ():
         if leads_to(one, repo, plain) and (not file or any(place.lower().endswith(file) for _, place, *_ in one.sizes)):
             found = suggested(one, kite, pc)

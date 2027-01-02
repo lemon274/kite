@@ -17,13 +17,14 @@ import sys
 import time
 import urllib.parse
 
-from . import addons, http1, models, network, sampling
+from . import addons, http1, models, network, sampling, studio
 from .common import Paths, Problem, where
 
 ENGINE = {"/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/messages", "/v1/embeddings", "/v1/rerank", "/v1/infill",
-          "/v1/audio/transcriptions", "/v1/messages/count_tokens", "/v1/chat/completions/input_tokens", "/v1/responses/input_tokens",
+          "/v1/messages/count_tokens", "/v1/chat/completions/input_tokens", "/v1/responses/input_tokens",
           "/tokenize", "/detokenize", "/apply-template"}
-SAME = {"/chat/completions", "/completions", "/responses", "/messages", "/embeddings", "/rerank", "/infill"}  # said without /v1
+MAKES = {"/v1/images/generations": "image", "/v1/images/edits": "image", "/v1/music/generations": "music", "/v1/audio/transcriptions": "transcript"}
+SAME = {*(path[3:] for path in MAKES), "/chat/completions", "/completions", "/responses", "/messages", "/embeddings", "/rerank", "/infill"}  # said without /v1
 TIMINGS = re.compile(rb'"timings":\s*(\{[^{}]*\})')
 # How the engines say that a request doesn't fit the context, and how long it was: llama.cpp, then Strata.
 TOO_LONG = re.compile(rb'"n_prompt_tokens":\s*(\d+)|request exceeds the context window: (?:the )?prompt \((\d+) tokens\)')
@@ -50,6 +51,7 @@ class Door:
         self.live = {}     # engine number -> pieces written since the last tick
         self.control = control
         self.troubles, self.off, self.measuring = set(), set(), None
+        self.studio = studio.Studio(self)
 
     # ------------------------------------------------ talking to the service
 
@@ -76,9 +78,12 @@ class Door:
                 self.measuring = asyncio.create_task(self.measure(message["measure"], message["socket"], message["name"]))
         os._exit(0)  # the service is gone
 
-    async def ask(self, **message):
+    def next(self):
         self.count += 1
-        number, waiting = self.count, asyncio.get_running_loop().create_future()
+        return self.count
+
+    async def ask(self, **message):
+        number, waiting = self.next(), asyncio.get_running_loop().create_future()
         self.asked[number] = waiting
         self.tell(ask=number, **message)
         try:
@@ -181,16 +186,36 @@ class Door:
             if version != "HTTP/1.1":
                 raise http1.Bad(505, "Kite speaks HTTP/1.1.")
             allowed = self.check(headers)
-            path = target.split("?")[0]
+            path, _, query = target.partition("?")
             path = "/v1" + path if path in SAME else path
             if method == "OPTIONS":
-                writer.write(http1.head(204, {**allowed, "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Max-Age": "600", "Connection": "close",
+                writer.write(http1.head(204, {**allowed, "Access-Control-Allow-Methods": "GET, POST, DELETE", "Access-Control-Max-Age": "600", "Connection": "close",
                                               "Access-Control-Allow-Headers": re.sub(r"[^\w, -]", "", headers.get("access-control-request-headers", "content-type"))}))
+            elif job := re.fullmatch(r"(?:/v1)?/jobs/([\w-]{1,100})(/content)?", path):
+                self.check_key(headers, peer)
+                await self.job(method, self.studio.find(job[1]), bool(job[2]), query, writer, allowed)
+            elif path == "/v1/settings" and method in ("GET", "POST") or path == "/v1/models/unload" and method == "POST":
+                if not ipaddress.ip_address(peer[0]).is_loopback:
+                    raise http1.Bad(403, "Only apps on the same PC can change that.")
+                body = self.json(await http1.read_body(reader, headers, budget) or b"{}") if method == "POST" else {}
+                found = await self.ask(do="unload" if path.endswith("unload") else "settings", wish=body)
+                if "refuse" in found:
+                    raise http1.Bad(found.get("status", 503), found["refuse"])
+                writer.write(http1.answer(200, found["value"], allowed))
             elif method in ("GET", "HEAD"):
                 self.check_key(headers, peer)
                 writer.write(self.page(path, allowed))
             elif method != "POST":
-                raise http1.Bad(405, "Kite takes GET and POST.")
+                raise http1.Bad(405, "Kite takes GET and POST, and DELETE for a job.")
+            elif path in MAKES:
+                self.check_key(headers, peer)
+                if headers.get("expect", "").lower() == "100-continue":
+                    writer.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+                body = await http1.read_body(reader, headers, budget)
+                if path.endswith("transcriptions") and self.a_writer_hears(headers, body):
+                    await self.model(path, headers, body, reader, writer, allowed)
+                else:
+                    await self.create(MAKES[path], path.endswith("edits"), headers, body, reader, writer, allowed)
             elif path not in ENGINE:
                 raise http1.Bad(404, f"Kite has nothing at {path[:100]}. Apps use /v1/chat/completions.")
             else:
@@ -204,7 +229,7 @@ class Door:
         except (ConnectionError, asyncio.CancelledError):
             pass
         except Exception as error:  # its text may quote the request
-            self.trouble(where(error))
+            self.trouble_of(error)
             writer.write(http1.error(500, "Something went wrong in Kite.", allowed))
         finally:
             self.open -= 1
@@ -218,6 +243,9 @@ class Door:
             except (OSError, asyncio.TimeoutError, RuntimeError):
                 pass
             writer.close()
+
+    def trouble_of(self, error):
+        self.trouble(where(error))
 
     def trouble(self, text):
         if text not in self.troubles and len(self.troubles) < 50:
@@ -233,20 +261,163 @@ class Door:
                 return http1.answer(200, row, allowed)
             raise http1.Bad(404, f"There is no model called {name[:100]}. /v1/models lists those there are.")
         if path in ("/", "/health", "/v1/health", "/v1"):
-            return http1.answer(200, {"status": "ok", "kite": "Runs language models. Apps use /v1/chat/completions."}, allowed)
+            return http1.answer(200, {"status": "ok", "kite": "Runs models. Apps use /v1/chat/completions, /v1/images/generations, /v1/music/generations and /v1/audio/transcriptions."}, allowed)
         raise http1.Bad(404, f"Kite has nothing at {path[:100]}.")
 
     def rows(self):
         """The models as apps see them. What OpenAI's API doesn't have is named as OpenRouter does, and `thinking` is Kite's own."""
         rows = []
         for model in self.state["models"]:
+            if model["makes"]:
+                rows.append(self.maker(model))
+                continue
             for name in [model["name"]] + model["names"]:
                 choice = name.removeprefix(model["name"])        # @low and the like
                 rows.append({"id": name, "object": "model", "created": 0, "owned_by": "kite", "name": f"{model['title']} {choice}".strip(),
                              **({"context_length": model["context"]} if model["context"] else {}),
                              "architecture": {"input_modalities": ["text", "image"] if model["pictures"] else ["text"], "output_modalities": ["text"]},
-                             "thinking": model["thinking"]})
+                             "thinking": model["thinking"], "loaded": model["loaded"]})
         return rows
+
+    @staticmethod
+    def maker(model):
+        """One that makes pictures or music, or writes down speech. `seconds` is what one picture, or a minute of music or speech, usually takes on this PC."""
+        if model["makes"] == "transcript":       # not "text", or apps would offer it for chats
+            return {"id": model["name"], "object": "model", "created": 0, "owned_by": "kite", "name": model["title"], "architecture": {"input_modalities": ["audio"], "output_modalities": ["transcription"]},
+                    "languages": model["languages"], "word_times": model["words"], "output_formats": list(studio.TEXTS), "seconds": round(model["each"], 1) if model["each"] else None, "loaded": model["loaded"], "licence": model["licence"]}
+        image = model["makes"] == "image"
+        return {"id": model["name"], "object": "model", "created": 0, "owned_by": "kite", "name": model["title"],
+                "architecture": {"input_modalities": ["text", "image"] if model["edits"] else ["text"], "output_modalities": ["image" if image else "audio"]},
+                **({"sizes": model["sizes"], "size_step": model["step"], "max_pixels": model["most"], "max_images": model["edits"], "output_formats": ["png", "jpeg", "webp"]} if image
+                   else {"max_seconds": model["most"], "usual_seconds": model["usual"], "lyrics": model["lyrics"] or "optional", "output_formats": studio.sounds()}),
+                "seconds": round(model["each"], 1) if model["each"] else None, "loaded": model["loaded"], "licence": model["licence"]}
+
+    # ---------------------------------------------- pictures, music and speech
+
+    @staticmethod
+    def json(raw):
+        try:
+            body = json.loads(raw)
+        except (ValueError, RecursionError):
+            raise http1.Bad(400, "The body of this request isn't JSON.") from None
+        if not isinstance(body, dict):
+            raise http1.Bad(400, "The body of this request isn't a JSON object.")
+        return body
+
+    def artist(self, makes, name):
+        """The model an app means, or the one that is on the card, or else the best one here."""
+        known = self.state["models"]
+        ours = [one for one in known if one["makes"] == makes]
+        if name:
+            if found := models.find(ours, name)[0]:
+                return found
+            other = next((one for one in known if one["makes"] != makes and models.find([one], name.partition("@")[0])[0]), None)
+            if other:
+                raise http1.Bad(400, f"{other['title']} doesn't {studio.WHAT[makes]}." + (f" Kite has: {', '.join(one['name'] for one in ours)}." if ours else ""))
+        if not ours:
+            raise http1.Bad(503, f"Kite has no model to {studio.WHAT[makes]} yet. Open Kite and add one.")
+        return next((one for one in ours if one["loaded"]), ours[0])
+
+    def a_writer_hears(self, headers, raw):
+        """Some language models take recordings too. One is asked when the app names it, or when there is none made for it."""
+        ours = [one for one in self.state["models"] if one["makes"] == "transcript"]
+        if "multipart/form-data" not in headers.get("content-type", "").lower():
+            return not ours
+        name = studio.form_data(headers["content-type"], raw)[0].get("model", "")[:300]
+        try:
+            return bool(name and models.find([one for one in self.state["models"] if not one["makes"]], name)[0]) or not ours
+        except Problem:
+            return not ours
+
+    async def create(self, makes, edit, headers, raw, reader, writer, allowed):
+        kind, pictures, masks, files = headers.get("content-type", ""), [], [], {}
+        if "multipart/form-data" in kind.lower():
+            body, files = studio.form_data(kind, raw)
+            pictures, masks = files.get("image", []), files.get("mask", [])
+        else:
+            body = self.json(raw)
+            if makes == "image":
+                pictures, masks = studio.sent(body.get("image") or body.get("images")), studio.sent(body.get("mask"))
+        name = body.get("model") or ""
+        model = self.artist(makes, name if isinstance(name, str) and len(name) < 300 else "")
+        if makes == "transcript":
+            wish = await studio.speech_wish(body, model, next(iter(files.get("file") or files.get("audio") or []), None))
+        else:
+            wish = studio.image_wish(body, model, pictures, masks[0] if masks else None, edit) if makes == "image" else studio.music_wish(body, model)
+        job = self.studio.add(makes, model, wish)
+        if str(body.get("async", "")).lower() in ("true", "1"):
+            writer.write(http1.answer(202, self.studio.show(job), allowed))
+            return
+        gone, over = asyncio.create_task(self.watch(reader)), asyncio.create_task(job.over.wait())
+        try:
+            if makes == "transcript" and str(body.get("stream", "")).lower() in ("true", "1"):
+                return await self.dictate(job, gone, over, writer, allowed)
+            await asyncio.wait({gone, over}, return_when=asyncio.FIRST_COMPLETED)
+            if not over.done():                  # the app has hung up, so nobody wants it any more
+                return
+            if job.status != "completed":
+                raise http1.Bad(job.code, job.error)
+            if makes == "transcript" or re.search(r"\b(?:audio|image)/", headers.get("accept", "")) and "json" not in headers.get("accept", ""):
+                await self.hand_over(job, 0, writer, allowed)
+            else:
+                writer.write(http1.answer(200, self.studio.answer(job), allowed))
+        finally:
+            gone.cancel()
+            over.cancel()
+            await self.studio.cancel(job)
+
+    async def dictate(self, job, gone, over, writer, allowed):
+        """A recording as it is being written down, in the words of OpenAI's API."""
+        sent = None
+        while True:
+            news = asyncio.create_task(job.news.wait())
+            await asyncio.wait({gone, over, news}, return_when=asyncio.FIRST_COMPLETED)
+            news.cancel()
+            job.news.clear()
+            if gone.done() and not over.done():
+                return
+            if sent is None:
+                if over.done() and job.status != "completed":
+                    raise http1.Bad(job.code, job.error)
+                writer.write(http1.head(200, {"Content-Type": "text/event-stream", "Cache-Control": "no-store", "Connection": "close", **allowed}))
+                sent = ""
+            text = studio.joined(one[0] for one in job.heard)
+            events = [{"type": "transcript.text.delta", "delta": text[len(sent):]}] if len(text) > len(sent) else []
+            sent = max(sent, text, key=len)
+            if over.done():
+                events.append({"type": "transcript.text.done", "text": text} if job.status == "completed" else {"type": "error", "error": {"message": job.error, "code": job.code}})
+            for event in events:
+                writer.write(b"data: " + json.dumps(event, ensure_ascii=False).encode() + b"\n\n")
+            await asyncio.wait_for(writer.drain(), 60)
+            if over.done():
+                return
+
+    async def hand_over(self, job, n, writer, allowed):
+        data, kind = job.files[n]
+        name = f"kite-{n + 1}.{ {'text': 'txt', 'verbose_json': 'json'}.get(job.wish.format, job.wish.format)}"
+        writer.write(http1.head(200, {"Content-Type": kind, "Content-Length": len(data), "Content-Disposition": f'inline; filename="{name}"', "Cache-Control": "no-store", "Connection": "close", **allowed}))
+        for at in range(0, len(data), 1 << 18):
+            writer.write(data[at:at + (1 << 18)])
+            await asyncio.wait_for(writer.drain(), 60)
+
+    async def job(self, method, job, content, query, writer, allowed):
+        if method == "DELETE" and not content:
+            await self.studio.cancel(job)
+            writer.write(http1.answer(200, self.studio.show(job), allowed))
+        elif method != "GET":
+            raise http1.Bad(405, "A job takes GET and DELETE.")
+        elif not content:
+            writer.write(http1.answer(200, self.studio.show(job), allowed))
+        elif job.ended is None:
+            raise http1.Bad(409, "It isn't done yet.")
+        elif job.status != "completed":
+            raise http1.Bad(job.code, job.error)
+        else:
+            n = urllib.parse.parse_qs(query).get("n", ["0"])[0]
+            if not n.isdecimal() or int(n) >= len(job.files):
+                raise http1.Bad(404, f"This job made {len(job.files)}, and the first is n=0.")
+            await self.hand_over(job, int(n), writer, allowed)
+            self.studio.fetched(job, int(n))
 
     async def hook(self, function, request, *values):
         """An add-on's function, on the side, so a slow one can't hold up the
@@ -285,25 +456,22 @@ class Door:
     async def model(self, path, headers, raw, reader, writer, allowed):
         body = None
         if "multipart/" not in headers.get("content-type", "").lower():
-            try:
-                body = json.loads(raw)
-            except (ValueError, RecursionError):
-                raise http1.Bad(400, "The body of this request isn't JSON.") from None
-            if not isinstance(body, dict):
-                raise http1.Bad(400, "The body of this request isn't a JSON object.")
-        request = Request(path, body)
+            body = self.json(raw)
+        request, writers = Request(path, body), [one for one in self.state["models"] if not one["makes"]]
         name = body.get("model") if body else ""
         name = name if isinstance(name, str) and len(name) < 300 else ""
         unknown, changed = None, False
         try:
-            request.model, request.chosen = models.find(self.state["models"], name)
+            request.model, request.chosen = models.find(writers, name)
+            if name and not request.model and (maker := models.find([one for one in self.state["models"] if one["makes"]], name)[0]):
+                unknown = http1.Bad(400, f"{maker['title']} is there to {studio.WHAT[maker['makes']]}. Apps use {next(path for path, makes in MAKES.items() if makes == maker['makes'])} for it.")
         except Problem as problem:
             unknown = problem      # an add-on may still give it another name
         for look in [look for look in self.kite.hooks if look not in self.off] if body is not None else ():
             changed = await self.hook(look, request) or changed
         if changed and request.body.get("model") != name:
             name = str(request.body.get("model") or "")[:300]
-            request.model, request.chosen = models.find(self.state["models"], name)
+            request.model, request.chosen = models.find(writers, name)
         elif unknown:
             raise unknown
 
@@ -332,8 +500,7 @@ class Door:
         if "refuse" in grant:
             raise http1.Bad(grant.get("status", 503), grant["refuse"])
         engine = grant["engine"]
-        self.count += 1
-        number, ended, started = self.count, False, time.monotonic()
+        number, ended, started = self.next(), False, time.monotonic()
         try:
             if request.body is not None:
                 writes, given = request.path.split("?")[0] in sampling.WRITES, grant.get("sampling") or {}

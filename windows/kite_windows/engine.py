@@ -91,6 +91,9 @@ def for_windows(load):
         if guard and guard.exists():
             again(guard, paths.own_addons)
         kite, report = load(paths, guard, without)
+        # Pictures, music and speech are only for Linux so far: nobody has tried their engines here.
+        kite.media_models.clear()
+        kite.engines[:] = [engine for engine in kite.engines if not engine.makes]
         for engine in kite.engines:
             source = engine.source
             if isinstance(source, Release):

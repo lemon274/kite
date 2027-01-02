@@ -8,6 +8,8 @@ ColumnLayout {
     property bool wide: false
     property bool more: false
     readonly property string how: model.state ?? "off"
+    readonly property string makes: model.makes ?? ""          // "" for one that writes
+    readonly property bool aside: !!model.on_processor         // it has nothing of the card
     readonly property bool there: ["ready", "writing", "measuring"].includes(how)
     readonly property var last: model.last ?? null
     readonly property real live: model.live ?? 0
@@ -42,7 +44,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Look.soft
-                text: [page.model.scale, page.model.maker ? "by " + page.model.maker : "", page.model.text, page.model.size, page.model.mixture ? "a mixture of experts" : "", page.seesPictures ? "can look at pictures" : ""].filter(part => part).join(", ")
+                text: [page.model.scale, page.model.maker ? "by " + page.model.maker : "", page.model.text, page.model.size, page.model.mixture ? "a mixture of experts" : "", page.seesPictures ? "can look at pictures" : "", page.model.edits > 0 ? "changes pictures too" : "", (page.model.languages ?? []).length ? page.model.languages.length + " languages" : ""].filter(part => part).join(", ")
             }
             Words { visible: text !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 13; lineHeight: 1.15; color: Look.warn; text: page.model.warning ?? "" }
             RowLayout {
@@ -77,18 +79,18 @@ ColumnLayout {
                         const m = page.model, quiet = kite.state.settings?.quiet ?? "15";
                         switch (page.how) {
                         case "loading": return "Loading, " + m.loading_for + " s." + (m.loads_in ? " Last time it took " + Math.round(m.loads_in) + " s." : "");
-                        case "writing": return (page.live > 0 ? "Writing, " + page.live + " tokens/s" : "Reading what the app sent") + (m.busy > 1 ? ". " + m.busy + " requests at once" : "");
+                        case "writing": return page.makes ? (page.makes === "image" ? "Making a picture" : page.makes === "music" ? "Making music" : "Writing down what is said") : (page.live > 0 ? "Writing, " + page.live + " tokens/s" : "Reading what the app sent") + (m.busy > 1 ? ". " + m.busy + " requests at once" : "");
                         case "measuring": return "Reading and writing a made-up text to measure its speed" + (page.several ? " on " + m.running.engine : "");
-                        case "leaving": return "Leaving the card after the reply under way";
-                        case "ready": return "Ready." + page.used + (quiet === "0" ? " Stays on the card until you unload it or another model needs the room." : m.quiet_in >= 0 && m.quiet_in < Number(quiet) * 60 - 60 ? " Leaves the card in " + Say.lasting(m.quiet_in) + " if no app needs it." : " Leaves the card after " + kite.state.settings.quiet_choices[quiet] + " without a request.");
+                        case "leaving": return page.makes ? "Leaving after what it is making" : "Leaving the card after the reply under way";
+                        case "ready": return "Ready." + page.used + (quiet === "0" ? (page.aside ? " Stays in memory until you unload it." : " Stays on the card until you unload it or another model needs the room.") : m.quiet_in >= 0 && m.quiet_in < Number(quiet) * 60 - 60 ? (page.aside ? " Leaves memory in " : " Leaves the card in ") + Say.lasting(m.quiet_in) + " if no app needs it." : (page.aside ? " Leaves memory after " : " Leaves the card after ") + kite.state.settings.quiet_choices[quiet] + " without a request.");
                         }
                         if (page.coming && !page.meanwhile)
                             return page.coming.error ? page.coming.error : page.coming.engine?.step === "waiting" ? "Its engine waits for the internet." : "Getting its engine ready" + (page.coming.left ? ", about " + Say.lasting(Math.max(60, page.coming.left)) + " left." : ".");
                         if (!m.engine?.title)
                             return "It can't run now.";
                         if (!m.engine.ready)
-                            return m.engine?.made ? "Needs its engine first: " + m.engine.title + ", made on this PC in about 7 minutes." : "Needs llama.cpp first, 640 MB.";
-                        return (m.note || "Not on the card. It loads by itself when an app asks for it.") + page.makeWay + page.used;
+                            return m.engine?.made ? "Needs its engine first: " + m.engine.title + ", made on this PC in about 7 minutes." : "Needs " + m.engine.title + " first" + (m.engine.size ? ", " + m.engine.size : page.makes ? "" : ", 640 MB") + ".";
+                        return (m.note || (page.aside ? "Not in memory." : "Not on the card.") + " It loads by itself when an app asks for it.") + page.makeWay + page.used;
                     }
                 }
             }
@@ -96,9 +98,9 @@ ColumnLayout {
         Row {
             Layout.alignment: Qt.AlignTop
             spacing: 8
-            Btn { visible: page.how === "ready"; text: "Measure speed"; hint: "Reads and writes a made-up text for a few seconds"; onClicked: win.ask({ "do": "measure", "model": page.model.id }) }
-            Btn { visible: page.several && (page.how === "ready" || page.how === "off"); text: "Compare engines"; hint: "Loads it on each of its engines and measures them there five times, in one or two minutes"; onClicked: win.ask({ "do": "compare", "model": page.model.id }) }
-            Btn { visible: page.there; text: "Unload"; hint: "Takes this model off the card. Shift+Esc takes all of them off."; onClicked: win.ask({ "do": "unload", "model": page.model.id }) }
+            Btn { visible: page.how === "ready" && !page.makes; text: "Measure speed"; hint: "Reads and writes a made-up text for a few seconds"; onClicked: win.ask({ "do": "measure", "model": page.model.id }) }
+            Btn { visible: page.several && !page.makes && (page.how === "ready" || page.how === "off"); text: "Compare engines"; hint: "Loads it on each of its engines and measures them there five times, in one or two minutes"; onClicked: win.ask({ "do": "compare", "model": page.model.id }) }
+            Btn { visible: page.there; text: "Unload"; hint: page.aside ? "Frees the memory it has. Shift+Esc unloads all of them." : "Takes this model off the card. Shift+Esc takes all of them off."; onClicked: win.ask({ "do": "unload", "model": page.model.id }) }
             Btn { visible: page.how === "loading"; text: "Stop"; onClicked: win.ask({ "do": "unload", "model": page.model.id }) }
             Btn { visible: page.how === "off" && !!page.model.engine?.ready; kind: "strong"; text: "Load"; hint: "Ctrl+Enter." + page.makeWay; onClicked: win.load(page.model.id) }
             Btn { visible: page.how === "off" && !!page.model.engine?.title && !page.model.engine.ready && (!page.coming || page.coming.error !== "") || page.meanwhile && page.coming.error !== ""; kind: page.meanwhile ? "" : "strong"; text: page.coming ? "Try again" : "Get it"; onClicked: win.ask({ "do": "engine", "model": page.model.id }) }
@@ -150,7 +152,9 @@ ColumnLayout {
     }
     Link { visible: !!page.model.error; text: "See the add-ons in Settings"; onClicked: win.show_("settings") }
 
+    MakerPage { visible: !!page.makes; Layout.fillWidth: true; model: page.makes ? page.model : ({}); there: page.there }
     Card {
+        visible: !page.makes
         title: ""
         GridLayout {
             Layout.fillWidth: true
@@ -200,9 +204,10 @@ ColumnLayout {
         }
     }
 
-    Connect { visible: !page.wide; here: !page.model.error; name: page.model.name ?? ""; choices: (page.model.settings ?? []).find(one => one.names) ?? null }
+    Connect { visible: !page.wide && !page.makes; here: !page.model.error; name: page.model.name ?? ""; choices: (page.model.settings ?? []).find(one => one.names) ?? null }
 
     Card {
+        visible: !page.makes
         title: "Settings"
         spacing: 20
         Stable { id: usual; from: page.visibleKeys }

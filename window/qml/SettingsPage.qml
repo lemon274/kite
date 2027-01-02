@@ -84,6 +84,8 @@ ColumnLayout {
             note: "When an app asks for a model and the card is full, Kite has " + (page.settings.frees ?? []).join(" and ") + " unload its model."
             Toggle { checked: page.settings.free_card ?? false; onToggled: win.ask({ "do": "change", "key": "free_card", "value": checked }) }
         }
+        KiteChoice { visible: win.kinds.length > 1; key: "after"; title: "After a picture or music"; note: "The model that made it stays on the card for the next one, or the language model that made room comes back at once. Apps on this PC can change this too." }
+        KiteChoice { visible: win.kinds.length > 1; key: "listen"; title: "Speech to text runs"; note: "On the processor it never makes a chat or a picture wait. The card is quicker, and Kite only uses it when it has room." }
         Line {
             title: "Colours"
             note: "Of this window."

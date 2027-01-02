@@ -136,13 +136,17 @@ private slots:
         for (const QString &name : states.keys())
             for (const char *page : {"", "add", "settings"})
                 QTest::newRow(qPrintable(name + " " + page)) << name << page;
+        for (const char *page : {"p", "s", "e", "add:image", "add:music", "add:transcript"})
+            QTest::newRow(qPrintable(QString("makers ") + page)) << "makers" << page;
     }
     void nothingRunsOutOfTheWindow() {
         QFETCH(QString, name);
         QFETCH(QString, page);
         open(name, 1080, 4000);                         // so that Advanced can be reached
+        if (page.startsWith("add:"))
+            window->setProperty("adding", page.section(':', 1));
         if (!page.isEmpty())
-            window->setProperty("open", page);
+            window->setProperty("open", page.section(':', 0, 0));
         if (find("Advanced")) {
             click("Advanced");
             QVERIFY(find("Hide advanced"));
@@ -433,6 +437,67 @@ private slots:
         with({{"title", "Strata"}, {"chosen", "Strata"}, {"here", 2}, {"getting", QVariant()}});
         click("Compare engines");
         QCOMPARE(kite->asked.last()["do"].toString(), QString("compare"));
+    }
+
+    void fourKindsEachHaveTheirPlace() {
+        open("makers", 1080, 1800);
+        QStringList heads;
+        each(window->contentItem(), [&](QQuickItem *item) {
+            const QString text = item->property("text").toString();
+            if (!item->inherits("QQuickAbstractButton") && QStringList{"Language", "Pictures", "Music", "Speech to text"}.contains(text)) heads << text;
+        });
+        QCOMPARE(heads, QStringList({"Language", "Pictures", "Music", "Speech to text"}));
+        click("Add a model");
+        QVERIFY(says("Something else") && !says("Best for this PC"));       // a link leads to a language model
+        click("Music");
+        QVERIFY(says("Best for this PC") && says("ACE Music V1 Flash") && says("MiniMax Music 3") && !says("Something else") && !says("Ming-Image 0.2"));
+        click("Pictures");
+        QVERIFY(says("Ming-Image 0.2") && !says("MiniMax Music 3"));
+    }
+
+    void withoutOtherKindsThereIsOnlyLanguage() {       // as on Windows, so far
+        open("ready", 1080, 1800);
+        click("Add a model");
+        QVERIFY(says("Something else") && !says("Pictures") && !find("Music"));
+        window->setProperty("open", "settings");
+        QTest::qWait(30);
+        QVERIFY(!says("After a picture or music") && !says("Speech to text runs"));
+    }
+
+    void whatIsTooLargeCanBeHadAnyway() {
+        open("makers", 1080, 2600);
+        window->setProperty("adding", "image");
+        window->setProperty("open", "add");
+        QTest::qWait(30);
+        QVERIFY(says("Too large for this PC. It needs 18.0 GB of a card, and yours has 16 GB."));
+        kite->value = state("makers")["studio"].toMap()["image"].toList().last().toMap();
+        kite->value["repo"] = "";
+        for (QVariantList sizes = kite->value["sizes"].toList(); QVariant &one : sizes) {
+            QVariantMap with = one.toMap();
+            with["file"] = "a.gguf";
+            one = with;
+            kite->value["sizes"] = sizes;
+        }
+        click("Get it anyway");
+        QCOMPARE(kite->asked.last()["do"].toString(), "get");
+    }
+
+    void aMakerHasItsOwnPage() {
+        open("makers", 1080, 1800);
+        window->setProperty("open", "p");
+        QTest::qWait(30);
+        QVERIFY(says("A picture takes") && says("On this PC, at 1024 × 1024") && says("After a picture or music") && !says("Speech to text runs"));
+        click("The language model comes back");
+        QCOMPARE(kite->asked.last()["do"].toString(), "change");
+        QCOMPARE(kite->asked.last()["value"].toString(), "back");
+        window->setProperty("open", "e");
+        QTest::qWait(30);
+        QVERIFY(says("A minute of speech takes") && says("Speech to text runs") && !says("After a picture or music"));
+        click("On the card");
+        QCOMPARE(kite->asked.last()["value"].toString(), "card");
+        window->setProperty("open", "s");
+        QTest::qWait(30);
+        QVERIFY(says("A minute of music takes") && says("It makes up to 10 minutes at once, with words or without."));
     }
 
     void theMemoryStaysInItsColumn() {

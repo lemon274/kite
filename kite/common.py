@@ -27,6 +27,7 @@ class Paths:
             self.config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "kite"
             self.run = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "kite"
         self.models = self.data / "models"
+        self.media = self.data / "media"         # not among the models: parts of these look like language models
         self.engines = self.data / "engines"
         self.running = self.run / "engines"
         self.control = self.run / "control.sock"
@@ -36,7 +37,7 @@ class Paths:
         self.addons = Path(__file__).resolve().parent.parent / "addons"
 
     def make(self):
-        for folder in (self.data, self.config, self.run, self.running, self.models, self.engines, self.own_addons):
+        for folder in (self.data, self.config, self.run, self.running, self.models, self.media, self.engines, self.own_addons):
             folder.mkdir(parents=True, exist_ok=True)
         for folder in (self.config, self.run, self.running):
             folder.chmod(0o700)

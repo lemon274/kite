@@ -22,10 +22,14 @@ from .card import Card, program
 from .common import Paths, Problem, gb, read_json, told, where, write_json
 from .models import Library, plain
 
+MAKERS = ("image", "music")          # these take the card, and a language model makes way for them
 BIG = 1 << 30       # another program with this much of the card "has" it
 LONG = 100          # tokens: a shorter reply says little about how fast a model writes
 LOOKS = {"": "Like the desktop", "light": "Light", "dark": "Dark"}
+AFTER = {"stay": "It stays", "back": "The language model comes back"}
+LISTEN = {"processor": "On the processor", "card": "On the card"}
 QUIET = {"5": "5 minutes", "15": "15 minutes", "60": "1 hour", "0": "Never"}
+APPS = {"after": AFTER, "listen": LISTEN, "quiet": QUIET}       # what apps on this PC may set
 
 
 class Shown(Problem):
@@ -39,12 +43,12 @@ class Manager:
         self.paths.make()
         self.port = port or int(os.environ.get("KITE_PORT", PORT))
         saved = read_json(self.paths.settings, {})
-        self.settings = {"quiet": "15", "folders": [], "free_card": False, "network": False, "key": "", "look": "", "origins": [], "models": {}, "sampling": {}, "engines": {}, "before": {}, "last": ""}
+        self.settings = {"quiet": "15", "folders": [], "free_card": False, "network": False, "key": "", "look": "", "after": "stay", "listen": "processor", "origins": [], "models": {}, "sampling": {}, "engines": {}, "before": {}, "last": ""}
         self.settings.update({key: value for key, value in saved.items() if key in self.settings and isinstance(value, type(self.settings[key]))})
-        self.facts = {"speeds": {}, "loads": {}, "makers": {}, **read_json(self.paths.data / "facts.json", {})}
+        self.facts = {"speeds": {}, "loads": {}, "makers": {}, "each": {}, **read_json(self.paths.data / "facts.json", {})}
         self.kite, self.report = addons.load(self.paths, self.paths.run / "loading-addon")
-        self.library, self.card = Library(self._folders()), card or Card()
-        self.running, self.count, self.turn = {}, 0, asyncio.Lock()
+        self.library, self.card = Library(self._folders(), self.paths.media), card or Card()
+        self.running, self.count, self.turn, self.aside = {}, 0, asyncio.Lock(), asyncio.Lock()      # aside: what needs nothing of the card doesn't wait for it
         self.asking = {}           # question of the door -> whether its app has left
         self.stopped = {}          # model -> when the user last sent it off the card
         self.jobs = set()
@@ -62,6 +66,7 @@ class Manager:
         self.used, self.needs = {}, {}     # model -> the time of its last request; what each choice was reckoned to need
         self.pc, self.kite_newer = {"memory": None, "disk": None}, None
         self.build, self.stop_update = update.build(), threading.Event()
+        self.displaced, self.wanted = None, 0    # the language model that made way for pictures or music, and how many of those wait for the card
         self.stays = True          # or it ends with the terminal that asks, as no window is open
 
     # -------------------------------------------------------------- starting
@@ -112,7 +117,7 @@ class Manager:
 
     async def scan(self):
         self.library.folders = self._folders()
-        await asyncio.to_thread(self.library.scan, self.kite.suggestions)
+        await asyncio.to_thread(self.library.scan, self.kite.suggestions, self.kite.media_models)
         self.needs.clear()
         await self.look_at_pc()
         self.tell_door()
@@ -134,7 +139,7 @@ class Manager:
             total, free = memory.all_of_it(), addons.free_memory()
             return {"memory": {"total": total, "free": free, "ours": memory.held(pids)} if total and free else None,
                     # `room` is what a new download may take: some stays free, and those under way need theirs.
-                    "disk": {"total": disk.total, "free": disk.free, "models": sum(map(size, self.paths.models.rglob("*.gguf*"))), "spare": hub.SPARE, "room": max(0, disk.free - hub.SPARE - missing)}}
+                    "disk": {"total": disk.total, "free": disk.free, "models": sum(map(size, [*self.paths.models.rglob("*.gguf*"), *(file for file in self.paths.media.rglob("*") if file.is_file())])), "spare": hub.SPARE, "room": max(0, disk.free - hub.SPARE - missing)}}
         try:
             self.pc = await asyncio.to_thread(look)
         except OSError:
@@ -242,17 +247,23 @@ class Manager:
             self.door_writer.write(json.dumps(message).encode() + b"\n")
 
     def tell_door(self):
-        rows = []
-        for model in self.models():
+        rows, here = [], {one.model.id: one.state for one in self.running.values()}
+        for model in sorted(self.models(), key=lambda model: -model.media.rank if model.makes else 0):       # the best first, for an app that names none
+            now = {"id": model.id, "name": model.name, "also": model.also, "title": model.title, "makes": model.makes, "loaded": here.get(model.id) == "ready"}
+            if model.makes:
+                one = model.media
+                rows.append({**now, "options": {}, "names": [], "loading": here.get(model.id) == "starting", "loads_in": self.facts["loads"].get(model.id), "each": self.facts["each"].get(model.id),
+                             "edits": one.edits, "sizes": one.likes, "step": one.step, "most": one.most, "usual": one.usual, "steps": one.facts.get("steps", 0), "lyrics": one.lyrics, "licence": one.licence, "languages": one.languages, "words": bool(one.facts.get("words"))})
+                continue
             try:
                 settings = self.settings_of(model)
             except Exception:              # nothing here runs it, or an add-on's mistake; the window says which
                 settings = []
             options = {one.key: one.labels(model) for one in settings if one.args or one.request}
-            if settings and len(here := [one.title for one in self.engines_for(model) if self.build_of(one)]) > 1:
-                options["engine"] = here
+            if settings and len(ready := [one.title for one in self.engines_for(model) if self.build_of(one)]) > 1:
+                options["engine"] = ready
             names = [f"{model.name}@{plain(label)}" for one in settings if one.names for label in one.labels(model)]
-            rows.append({"id": model.id, "name": model.name, "also": model.also, "options": options, "names": names, "title": model.title, **self._for_apps(model, settings)})
+            rows.append({**now, "options": options, "names": names, **self._for_apps(model, settings)})
         self.to_door(state={"models": rows, "port": self.port, "origins": self.settings["origins"], "network": self.wide, "key": self.settings["key"], "called": network.names()})
 
     def _for_apps(self, model, settings):
@@ -268,7 +279,7 @@ class Manager:
     def _heard(self, message):
         if "ask" in message:
             self.asking[message["ask"]] = asking = {"left": False}
-            self.spawn(self._answer(message, asking, self.door_writer))
+            self.spawn(self._wish(message, self.door_writer) if "do" in message else self._answer(message, asking, self.door_writer))
         elif "left" in message:
             if asking := self.asking.get(message["left"]):
                 asking["left"] = True
@@ -282,6 +293,12 @@ class Manager:
                 if one := self.running.get(int(number)):
                     one.words += count
                     self.live[one.number] = count
+        elif "stopped" in message:
+            if one := self.running.get(message["stopped"]):
+                one.stopped = time.monotonic()
+        elif "made" in message:
+            if (one := self.running.get(message["made"])) and message["units"] > 0:
+                self._made(one.model, message["took"] / message["units"])
         elif "speed" in message:
             if one := self.running.get(message["speed"]):
                 self._speed(one, message["numbers"])
@@ -328,6 +345,49 @@ class Manager:
         elif one := self.running.get(grant.get("engine")):
             one.busy = max(0, one.busy - 1)
             self._rest(one)
+
+    async def _wish(self, message, door):
+        """What an app on this PC may do itself: free the card, and say what has it when."""
+        self.asking.pop(message["ask"], None)
+        wish, answer = message.get("wish") or {}, {}
+        try:
+            if message["do"] == "unload":
+                answer["value"] = {"unloaded": [one.model.name for one in await self._free_card(str(wish.get("model") or ""), wish.get("now") is True)]}
+            else:
+                if unknown := set(wish) - set(APPS):
+                    raise Problem(f"Apps can't set {', '.join(sorted(unknown))[:100]}. They can set {', '.join(APPS)}.", 400)
+                for key, value in wish.items():
+                    if str(value) not in APPS[key]:
+                        raise Problem(f"{key} has to be one of: {', '.join(APPS[key])}.", 400)
+                for key, value in wish.items():
+                    self.change(key, value)
+                answer["value"] = {**{key: self.settings[key] for key in APPS}, "choices": APPS}
+        except Problem as problem:
+            answer = {"refuse": problem.text, "status": problem.status}
+        if self.door_writer is door:
+            self.to_door(answer=message["ask"], **answer)
+
+    async def _free_card(self, name, now):
+        """Unless it is to be now, what is being written or made is finished first."""
+        model = self.model(name) if name else None
+        if now:
+            return await self.unload(model)
+        gone = []
+        async with self.turn:
+            self.displaced = None
+            for one in list(self.running.values()):
+                if model is None and one.need["total"] or model and one.model.id == model.id:      # what runs on the processor has nothing of the card
+                    await self.leave(one, patience=None)
+                    gone.append(one)
+        self.changed()
+        return gone
+
+    def _made(self, model, each):
+        """How long one picture, or a minute of music or speech, takes here. The last one counts half, so it follows changes without jumping."""
+        before = self.facts["each"].get(model.id)
+        self.facts["each"][model.id] = round((before + each) / 2 if before else each, 2)
+        self._save_facts()
+        self.tell_door()
 
     def _speed(self, one, numbers):
         """What the window says of the last reply. Its speed comes from one that was long enough to tell:
@@ -379,7 +439,7 @@ class Manager:
     def engine_for(self, kind):
         """The usual one: one made for this kind of model comes before the one for all, and a later one before Kite's own."""
         special = [one for one in self.kite.engines if one.kinds and kind in one.kinds and not one.instead]
-        usual = [one for one in self.kite.engines if one.kinds is None]
+        usual = [one for one in self.kite.engines if one.kinds is None] if not any(kind == one.kind for one in self.kite.media_models) else []
         if not (special or usual):
             raise Problem("There is no engine for this model: its add-on is missing or has a mistake.")
         return (special or usual)[-1]
@@ -428,6 +488,8 @@ class Manager:
         return engines.installed(self.paths, engine, "" if isinstance(engine.source, Git) else self.engine_version(engine.key))
 
     def settings_of(self, model, engine=None):
+        if model.makes:
+            return []
         engine = engine or self.engine_of(model)
         build = self.build_of(engine)
         return addons.settings_for(self.kite, model, engine, build.known if build and build.known else None)
@@ -445,7 +507,27 @@ class Manager:
             labels["engine"] = engine.title
         return settings, labels, *self._reckon(model, engine, settings, labels)
 
+    def _way(self, model):
+        """How a model that makes things runs with what is free now. Without enough normal memory the whole PC would stand still, so then it doesn't."""
+        free, spare = self.card.free, addons.free_memory()
+        fitting = [way for way in model.ways if not spare or way.memory + (1 << 30) <= spare]
+        if not fitting:
+            least = min(way.memory for way in model.ways)
+            raise Problem(f"{model.title} needs {gb(least + (1 << 30))} of normal memory now, and only {gb(spare)} is free. Close something large, or choose a smaller size.")
+        return next((way for way in fitting if way.card <= free), min(fitting, key=lambda way: way.card))
+
+    def _listens(self, model):
+        """How one that writes down speech runs: on the processor, so that it never waits for the card. On the card only when the user wants that, and it has room right now."""
+        ways = [way for way in model.ways if way.card] if self.settings["listen"] == "card" and not self.turn.locked() else []
+        return next((way for way in ways if way.card + (1 << 29) <= self.card.free), None) or next((way for way in model.ways if not way.card), None)
+
     def _reckon(self, model, engine, settings, labels):
+        if model.makes:
+            need = [way.card for way in model.ways]
+            if min(need) == 0:                   # unless it finds itself on the card, which costs nobody else anything
+                run = next((one for one in self.running.values() if one.model.id == model.id), None)
+                return {}, {"weights": model.bytes, "chat": 0, "total": run.need["total"] if run else 0, "least": 0}
+            return {}, {"weights": model.bytes, "chat": 0, "total": max(need), "least": min(need)}
         flags = addons.arguments(self.kite, model, settings, labels)
         tokens = flags.get("--ctx-size", 32768)
         chat = addons.chat_size(self.kite, model, labels, tokens)
@@ -475,8 +557,8 @@ class Manager:
         return self.needs[key]
 
     def default(self):
-        models = self.models()
-        loaded = sorted((one for one in self.running.values() if one.state in ("ready", "starting")), key=lambda one: -one.last_used)
+        models = [model for model in self.models() if not model.makes]
+        loaded = sorted((one for one in self.running.values() if one.state in ("ready", "starting") and not one.model.makes), key=lambda one: -one.last_used)
         if loaded:
             return loaded[0].model
         return next((model for model in models if model.id == self.settings["last"]), models[0] if models else None)
@@ -495,10 +577,14 @@ class Manager:
             if called and plain(called).partition("@")[0] == one.name and model.name != one.name:
                 raise Problem(self._not_yet(one))
         began = time.monotonic()
-        while True:
-            one = await self.ready(model, chosen, waits=waits, began=began)
-            if one.state == "ready":
-                break
+        self.wanted += model.makes in MAKERS
+        try:
+            while True:
+                one = await self.ready(model, chosen, waits=waits, began=began)
+                if one.state == "ready":
+                    break
+        finally:
+            self.wanted -= model.makes in MAKERS
         one.busy += 1
         self.idle.discard(one.number)
         one.last_used, self.used[model.id] = time.monotonic(), round(time.time())
@@ -507,9 +593,11 @@ class Manager:
             one.quiet = None
         if called and not id_:
             self.asked_for = {"called": called, "answered": model.title}
+        self.changed()
+        if model.makes:
+            return {"engine": one.number, "socket": f"/run/kite/{one.folder.name}/e.sock", "by": one.engine.key, "facts": one.flags}
         settings = self.settings_of(model, one.engine)
         labels = addons.chosen_for(model, settings, self.saved(model), chosen)
-        self.changed()
         return {"engine": one.number, "socket": f"/run/kite/{one.folder.name}/e.sock", "settings": {one.id: labels[one.key] for one in settings if one.request},
                 "sampling": self._sampling(model, one.engine, settings, labels)}
 
@@ -547,13 +635,17 @@ class Manager:
 
         if one := there():
             return one
-        async with self.turn:
+        if model.makes == "transcript" and self.settings["listen"] == "card":
+            await self.card.look()
+        way = self._listens(model) if model.makes == "transcript" else None
+        async with self.turn if not way or way.card else self.aside:
             if one := there():
                 return one
             still()
-            return await self._load(model, chosen, by_user, anyway, still)
+            return await self._load(model, chosen, by_user, anyway, still, way)
 
-    async def _load(self, model, chosen, by_user, anyway, still):
+    async def _load(self, model, chosen, by_user, anyway, still, way=None):
+        """`way` is how one runs that has settled that already."""
         engine = self.engine_of(model, chosen)
         build = self.build_of(engine)
         if self.sandbox_trouble:
@@ -573,7 +665,7 @@ class Manager:
         settings, labels, flags, need = self.plan(model, chosen)
         self.troubles.pop(model.id, None)
         self.troubles.pop("card", None)
-        while True:      # a setting may be changed while others make way
+        while not way:   # a setting may be changed while others make way
             before = labels
             await self._make_room(model, chosen, need, anyway, by_user, still)
             still()
@@ -585,11 +677,20 @@ class Manager:
         # It can't do with less, and the whole PC would stand still. Strata took 3.5 GB besides the experts, and the desktop needs some.
         if engine.spread and (spare := addons.free_memory()) and spare < (wants := model.experts + engine.beside):
             raise Problem(f"{engine.title} needs {gb(wants)} of normal memory for {model.title}, and only {gb(spare)} is free. Close something large, or choose {self.engine_for(model.kind).title}, which can do with less.")
+        if model.makes:
+            if way:
+                need = {**need, "total": way.card, "least": way.card}
+                if (spare := addons.free_memory()) and spare < way.memory + (1 << 29):
+                    raise Problem(f"{model.title} needs {gb(way.memory)} of normal memory, and only {gb(spare)} is free. Close something large, or choose a smaller size.")
+            flags = {"threads": threads(), **model.media.facts, **(way or self._way(model)).flags}
+        else:
+            self.displaced = None            # apps have a language model again
         # Nothing waits between here and the list of what is running, so going to sleep can't miss it.
         self.count += 1
         one = engines.Running(self.count, model, engine, build, flags, labels, need)
         one.wish, one.loads, one.asked_by_user = False, {"engine", *(setting.key for setting in settings if setting.args)}, by_user
         self.running[one.number] = one
+        self.tell_door()
         self.notes.pop(model.id, None)
         self.failed.pop(model.id, None)
         self.changed()
@@ -615,9 +716,11 @@ class Manager:
         ours = one.pids()
         one.on_card = sum(used for pid, used in self.card.programs if pid in ours)
         self.facts["loads"][model.id] = round(one.took, 1)
-        self.settings["last"] = model.id
+        if not model.makes:
+            self.settings["last"] = model.id
         self._save_facts()
         self.save()
+        self.tell_door()
         self._rest(one)
         self.changed()
         return one
@@ -634,9 +737,13 @@ class Manager:
         others = idle if self._room(free, idle) >= need["total"] else others
         return next((one for one in others if self._room(free, [one]) >= need["total"]), others[0])
 
+    def _on_card(self):
+        """Those that could make room there. What runs on the processor can't."""
+        return [one for one in self.running.values() if one.need["total"]]
+
     def _would_go(self, model, need):
         """The other models that would leave the card for this one, as _make_room has it."""
-        running, free = [one for one in self.running.values() if one.state != "gone"], self.card.free
+        running, free = [one for one in self._on_card() if one.state != "gone"], self.card.free
         if not self.card.total or not need["total"]:
             return []
         other = self.card.biggest(but=self._our_pids())
@@ -661,6 +768,13 @@ class Manager:
                 if not by_user:
                     self.switches.append(time.monotonic())
 
+        async def give_way(one):
+            """A picture or a song waits for as long as a reply takes, and a chat for a song: neither cuts the other off."""
+            was = one.chosen
+            await self.leave(one, patience=None if model.makes or one.model.makes else 120, still=still)
+            if model.makes and not one.model.makes:
+                self.displaced = (one.model, was)
+
         await self.card.look()
         if not self.card.total:
             return await switch()
@@ -669,8 +783,8 @@ class Manager:
             return self._room(self.card.free, ones)
 
         async def make_way():
-            while need["total"] > self.card.free and self.running:
-                await self.leave(self._first_to_go(self.running.values(), need, self.card.free), still=still)
+            while need["total"] > self.card.free and (running := self._on_card()):
+                await give_way(self._first_to_go(running, need, self.card.free))
                 if not by_user:
                     self.switches.append(time.monotonic())
 
@@ -680,7 +794,7 @@ class Manager:
             taken = other is not None and other[1] >= BIG
             unit, name = await asyncio.to_thread(program, other[0]) if taken else ("", "")
             title, free = next(((title, free) for known, title, free in self.kite.neighbours if known == unit), (name, None))
-            ours = room(self.running.values())
+            ours = room(self._on_card())
             # One that would only like more room gets it from a neighbour that may be sent away.
             likes = ours < need["total"] and free and self.settings["free_card"] and free not in freed
             if anyway or not taken or ours >= need["least"] and not likes:   # else they would leave for nothing
@@ -695,7 +809,7 @@ class Manager:
                 await self._free(free)
                 still()
                 continue                         # and look again at who has it now
-            text = f"{title} is using {gb(other[1])}. {model.title} needs {gb(need['least'])}, and {gb(room(self.running.values()))} is left for it."
+            text = f"{title} is using {gb(other[1])}. {model.title} needs {gb(need['least'])}, and {gb(room(self._on_card()))} is left for it."
             actions = [{"do": "load", "model": model.id, "free": True, "label": f"Unload {title}'s model and load {model.title}"}] if free else [{"do": "load", "model": model.id, "label": "Try again"}]
             actions.append({"do": "load", "model": model.id, "anyway": True, "label": "Load it anyway, slower"})
             for action in actions:
@@ -733,11 +847,11 @@ class Manager:
             await asyncio.sleep(0.15)
 
     async def leave(self, one, patience=120, still=None):
-        """Off the card, once the replies under way are finished."""
+        """Off the card, once the replies under way are finished. Without `patience` it waits for as long as they take."""
         if still:
             still()
         one.wish = True
-        deadline = time.monotonic() + patience
+        deadline = time.monotonic() + patience if patience else float("inf")
         try:
             while one.busy and one.state == "ready":
                 if time.monotonic() > deadline:
@@ -755,6 +869,8 @@ class Manager:
     async def unload(self, model=None):
         """Now, whatever it is doing. This is the user's own wish."""
         gone = []
+        if not model or self.displaced and self.displaced[0].id == model.id:
+            self.displaced = None
         for each in [model] if model else self.library.models:
             self.stopped[each.id] = time.monotonic()     # also for those still waiting in line
         for one in list(self.running.values()):
@@ -777,6 +893,19 @@ class Manager:
             one.quiet.cancel()
         minutes = int(self.settings["quiet"])
         one.quiet = self.loop.call_later(minutes * 60, lambda: self.spawn(self._leave_quietly(one))) if minutes else None
+        if one.model.makes in MAKERS and self.displaced and self.settings["after"] == "back":
+            self.loop.call_later(1.5, lambda: self.spawn(self._bring_back()))        # the next picture may be on its way
+
+    async def _bring_back(self):
+        """The language model that made way, once nothing is being made any more."""
+        if not self.displaced or self.settings["after"] != "back" or self.wanted or self.ending or any(one.busy for one in self.running.values() if one.model.makes in MAKERS):
+            return
+        (model, chosen), self.displaced = self.displaced, None
+        if model in self.models():
+            try:
+                await self.ready(model, chosen)
+            except Problem:
+                pass                         # the window says so by itself
 
     async def _leave_quietly(self, one):
         if one.busy or one.state != "ready":
@@ -790,11 +919,13 @@ class Manager:
     def _ended(self, one, state, code):
         """An engine is gone, by our wish or not."""
         self.running.pop(one.number, None)
+        if not self.ending:
+            self.tell_door()
         self.live.pop(one.number, None)
         if waiting := self.measured.pop(one.number, None):
             if not waiting.done():
                 waiting.set_result({})
-        if state == "ready" and not self.ending:
+        if state == "ready" and not self.ending and time.monotonic() - one.stopped > 20:      # some end over being stopped, and the next request starts them again
             self.failed.pop(one.model.id, None)        # said below, and better
             self.crashes.setdefault(one.model.id, []).append(time.monotonic())
             sign = f"signal {code - 128}" if code > 128 else f"code {code}"
@@ -804,6 +935,7 @@ class Manager:
 
     async def compare(self, model):
         """The speed of each engine this model has here, one after the other. Then all is as it was."""
+        self._writes(model)
         engines_, was = [one for one in self.engines_for(model) if self.build_of(one)], any(one.model.id == model.id for one in self.running.values())
         began, found = time.monotonic(), {}
         try:
@@ -820,6 +952,11 @@ class Manager:
                         await self.leave(one)
         return found
 
+    @staticmethod
+    def _writes(model):
+        if model.makes:
+            raise Problem(f"{model.title} doesn't write, so there is no such speed. Kite learns how long it takes from what it makes.", 400)
+
     async def _again(self, model):
         """On the card with the user's own choices, if it is there with others."""
         try:
@@ -830,6 +967,7 @@ class Manager:
     async def measure(self, model, chosen=None, times=1):
         """Has it read and write a made-up text. Gives tokens per second. Of more times it is the
         middle one: a model whose experts come and go writes one text twice as fast as another."""
+        self._writes(model)
         one = await self.ready(model, chosen, by_user=True)
         if not self.door_writer:
             raise Problem("Kite isn't ready yet. Try again in a moment.")
@@ -880,7 +1018,7 @@ class Manager:
 
     def _supported(self, kind):
         """One that Kite itself suggests. Its add-on has all its maker's values, so nothing has to be looked up."""
-        return any(kind == one.kind for one in self.kite.suggestions)
+        return any(kind == one.kind for one in [*self.kite.suggestions, *self.kite.media_models])
 
     def _looked_up(self, model):
         if self._supported(model.kind):
@@ -1029,7 +1167,7 @@ class Manager:
 
     async def remove(self, model):
         """Out of sight at once; the file goes ten seconds later, so it can be undone."""
-        if not any(Path(file).is_relative_to(self.paths.models) for file in model.files):
+        if not model.makes and not any(Path(file).is_relative_to(self.paths.models) for file in model.files):
             raise Problem(f"It is in a folder of your own. Delete it there: {model.path}")
         entry = self.removed[model.id] = {"model": model, "timer": None}
         self.tell_door()
@@ -1055,10 +1193,12 @@ class Manager:
             entry["gone"] = True             # too late to undo
             self.changed()
         self.library.models = [other for other in self.library.models if other.id != model.id]
-        sizes = {Path(file): Path(file).stat().st_size for file in model.files if Path(file).exists()}
+        # Another model may need some of the files of one that makes pictures, so those are only swept.
+        sizes = {Path(file): Path(file).stat().st_size for file in (model.files if not model.makes else [model.path]) if Path(file).exists()}
         folder = Path(model.path).parent
-        for file in model.files:
+        for file in model.files if not model.makes else ():
             Path(file).unlink(missing_ok=True)
+        self.sweep(model.files if model.makes else ())
         self.sweep(filter(None, [model.pictures, model.adapter]))
         if not any("mmproj" not in file.name for file in folder.glob("*.gguf")):
             self.sweep(folder.glob("*mmproj*.gguf"))
@@ -1104,12 +1244,12 @@ class Manager:
         """Deletes those of Kite's own files that no model and no download needs."""
         used = {Path(file) for model in self.library.models for file in [*model.files, model.pictures, model.adapter] if file} | self.desk.places()
         for file in map(Path, files):
-            if file.is_relative_to(self.paths.models) and file not in used:
+            if (file.is_relative_to(self.paths.models) or file.is_relative_to(self.paths.media)) and file not in used:
                 file.unlink(missing_ok=True)
 
     def tidy(self):
         """Empty folders of models that are gone."""
-        for folder in sorted((path for path in self.paths.models.rglob("*") if path.is_dir()), key=lambda path: -len(path.parts)):
+        for folder in sorted((path for place in (self.paths.models, self.paths.media) for path in place.rglob("*") if path.is_dir()), key=lambda path: -len(path.parts)):
             try:
                 folder.rmdir()
             except OSError:
@@ -1264,6 +1404,14 @@ class Manager:
                 self.close_door()      # the next one listens where it should
         elif key == "key":             # for other devices: on, off, or "new" for another one
             self.settings["key"] = "" if not value else secrets.token_urlsafe(18) if value == "new" or not self.settings["key"] else self.settings["key"]
+        elif key == "listen" and str(value) in LISTEN:
+            self.settings["listen"] = str(value)
+            for one in [one for one in self.running.values() if one.model.makes == "transcript" and not one.busy and one.state == "ready"]:
+                self.spawn(self.leave(one))      # it comes back where it should
+        elif key == "after" and str(value) in AFTER:
+            self.settings["after"] = str(value)
+            for one in self.running.values():
+                self._rest(one)
         elif key == "look" and str(value) in LOOKS:
             self.settings["look"] = str(value)
         elif key == "folder_add":
@@ -1344,14 +1492,14 @@ class Manager:
             **self.pc, "largest": fits.largest(self.this_pc()),
             "models": models,
             "removed": [{"id": id_, "title": entry["model"].title} for id_, entry in self.removed.items() if "gone" not in entry],
-            "getting": [one.show() for one in self.desk.all.values() if one.items],
-            "suggestions": [self._suggestion(one) for one in self.kite.suggestions],
+            "getting": [{**one.show(), "makes": next((each.makes for each in self.kite.media_models if each.name == one.name), "")} for one in self.desk.all.values() if one.items],
+            "suggestions": [self._suggestion(one) for one in self.kite.suggestions], "studio": self._studio(),
             "troubles": self._troubles(),
             "notes": self._notes(),
             "updates": self._updates(), "kite_newer": self.kite_newer,
             "settings": {"quiet": self.settings["quiet"], "quiet_choices": QUIET, "folders": [str(self.paths.models)] + self.settings["folders"], "free_card": self.settings["free_card"],
                          "frees": [title for _, title, free in self.kite.neighbours if free and shutil.which(os.path.expanduser(free[0]))], "unreadable": [{"file": file, "why": why} for file, why in self.library.troubles],
-                         "origins": self.settings["origins"], "refused": self.refused, "look": self.settings["look"], "looks": LOOKS},
+                         "origins": self.settings["origins"], "refused": self.refused, "look": self.settings["look"], "looks": LOOKS, "after": self.settings["after"], "after_choices": list(AFTER.items()), "listen": self.settings["listen"], "listen_choices": list(LISTEN.items())},
             "engines": [{"key": one.key, "title": one.title, "version": build.version if (build := self.build_of(one)) else ""} for one in self.kite.engines],
             "addons": [{**row, "error": row["error"] or self.kite.wrong.get(row["name"], "")} for row in self.report], "addon_folder": str(self.paths.own_addons),
             "privacy": self._privacy(),
@@ -1427,6 +1575,19 @@ class Manager:
                 "best": best,
                 "sizes": [{"title": title, "quant": hub.quant(place), "bytes": bytes_, "text": gb(bytes_), "note": note, "fit": fit[i], "over": max(0, need[i] - free) if free and not one.spread else 0} for i, (title, place, bytes_, note) in enumerate(one.sizes)]}
 
+    def _studio(self):
+        """The models for pictures, music and speech one can get, the one that suits this PC first, and then the best."""
+        found, pc = {}, self.this_pc()
+        for makes in addons.MAKES:
+            models = sorted((one for one in self.kite.media_models if one.makes == makes), key=lambda one: -one.rank)
+            advice = getting.advised_media(models, pc)
+            level = {one.name: [fits.judge_ways(size.ways, pc) for size in one.sizes][getting.media_best(one, pc)] for one in models}
+            models.sort(key=lambda one: (one.name != advice, (level[one.name] or {}).get("level") == "large", not one.advise))      # what can't run here comes last
+            found[makes] = [{"name": one.name, "title": one.title, "by": one.by, "about": one.about, "makes": makes, "licence": one.licence, "warning": one.terms, "address": one.address, "edits": one.edits, "languages": one.languages, "credit": list(one.credit), "advised": one.name == advice,
+                             "have": any(model.media is not None and model.media.name == one.name for model in self.models()), "best": getting.media_best(one, pc),
+                             "sizes": [{"title": size.title, "quant": size.label, "bytes": size.bytes, "text": gb(size.bytes), "note": size.note, "fit": fits.judge_ways(size.ways, pc), "over": 0} for size in one.sizes]} for one in models]
+        return found
+
     def _model(self, model):
         try:
             engine, wanted, choice = self.engine_of(model), self.engine_chosen(model), self.engines_for(model)
@@ -1445,8 +1606,8 @@ class Manager:
             state = "measuring" if run.measuring else "writing"
         if state == "ready" and run.wish:
             state = "leaving"
-        spill, spread = 0, need["least"] < need["total"]
-        if not spread and run and run.state == "ready" and run.on_card and run.need["total"] - run.on_card > 700 << 20:
+        spill, spread = 0, need["least"] < need["total"] and not model.makes
+        if not spread and not model.makes and run and run.state == "ready" and run.on_card and run.need["total"] - run.on_card > 700 << 20:
             spill = run.need["total"] - run.on_card
         free = self.card.free + self._ours()      # Kite's other models would make way
         speeds = self.facts["speeds"].get(model.id, [])
@@ -1462,15 +1623,16 @@ class Manager:
             needs = self._needs(model, engine, settings, labels, one) if one.args and self.card.total else {}
             rows.append({"key": one.key, "title": one.title, "help": one.help, "value": labels[one.key], "more": one.more, "table": table, "reloads": bool(one.args), "names": one.names,
                          "choices": [{"label": label, "note": one.notes.get(label, ""), "need": needs.get(label, 0), "over": max(0, needs.get(label, 0) - free)} for label in one.labels(model)]})
-        if len(choice) > 1 and settings:
+        if len(choice) > 1 and (settings or model.makes):
             rows.append(self._engine_row(choice, wanted, labels, speeds))
         measured = next((row["speed"] for row in reversed(speeds) if row["with"] == labels), None)
-        picks = None
-        if not error:
+        picks, media = None, model.media
+        if not error and not model.makes:
             of = self._sampling(model, engine, settings, labels)
             picks = {"from": self._looked_up(model).get("from", "") if of["carried"] else "", "known": bool(of["makers"]), "asked": bool(self._looked_up(model)),
                      "values": [{"key": key, "title": one.title, "help": one.help, "maker": f"{of['makers'].get(key, one.usual):g}", "own": f"{of['own'][key]:g}" if key in of["own"] else ""} for key in of["takes"] for one in [sampling.VALUES[key]]]}
         return {
+            "makes": model.makes, **({"each": self.facts["each"].get(model.id), "fit": fits.judge_ways(model.ways, self.this_pc()), "licence": media.licence, "address": media.address, "credit": list(media.credit), "edits": media.edits, "likes": media.likes, "most": media.most, "lyrics": media.lyrics, "languages": media.languages, "on_processor": not run.need["total"] if run else model.makes == "transcript" and self.settings["listen"] == "processor"} if model.makes else {}),
             "id": model.id, "name": model.name, "also": model.also, "title": model.title, "maker": model.maker, "warning": model.warning, "scale": model.scale, "size": model.size, "bytes": model.bytes, "text": gb(model.bytes), "on_disk": model.table, "mixture": bool(model.fact("expert_count", 0)), "file": str(model.path),
             "state": state, "quiet_in": round(run.quiet.when() - self.loop.time()) if run and run.quiet else None, "note": self.notes.get(model.id, ""),
             "loading_for": round(time.monotonic() - run.started) if run and run.state == "starting" else 0, "loads_in": self.facts["loads"].get(model.id, 0),
@@ -1478,7 +1640,7 @@ class Manager:
             "busy": run.busy if run and not run.measuring else 0, "used": self.used.get(model.id), "leaves": self._would_go(model, need) if state == "off" else [],
             "settings": rows, "sampling": picks, "running": run.chosen if run else None,
             "need": need, "spread": spread, "short": max(0, need["least"] - free) if self.card.total else 0, "spill": spill, "on_card": run.on_card if run else 0,
-            "engine": {"title": engine.title, "version": build.version if build else "", "ready": bool(build), "made": isinstance(engine.source, Git),
+            "engine": {"title": engine.title, "size": engine.size, "version": build.version if build else "", "ready": bool(build), "made": isinstance(engine.source, Git),
                        "chosen": wanted.title, "here": len([one for one in choice if self.build_of(one)]),
                        "getting": coming.show() if (coming := wanted.key and (self._coming(engine.key) or self._coming(wanted.key))) else None}, "error": error, "pictures": bool(model.pictures) and (engine.llama or engine.pictures),
         }
@@ -1500,7 +1662,12 @@ class Manager:
                 "choices": [{"label": one.title, "note": note(one), "need": 0, "over": 0} for one in choice]}
 
 
+def threads():
+    """For what runs on the processor: half of what it has, so the PC goes on as usual."""
+    return max(2, min(8, (os.cpu_count() or 4) // 2))
+
+
 def number(tag):
-    """b13712 or v0.2.47 in a form that can be compared; nothing for what isn't a version."""
-    found = re.fullmatch(r"[bv](\d+(?:\.\d+)*)", str(tag))
+    """b13712, v0.2.47 or master-1352-400a530 in a form that can be compared; nothing for what isn't a version."""
+    found = re.fullmatch(r"(?:[bv]|master-)(\d+(?:\.\d+)*)(?:-[0-9a-f]{7,40})?", str(tag))
     return tuple(map(int, found[1].split("."))) if found else ()

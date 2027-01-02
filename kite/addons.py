@@ -18,6 +18,9 @@ from typing import Any, Callable
 from .common import told
 
 
+MAKES = ("image", "music", "transcript")     # what models make that don't write: pictures, music, and what is said in a recording
+
+
 @dataclass
 class Release:
     """A ready-made program from GitHub's releases. `files` may hold a *."""
@@ -26,6 +29,8 @@ class Release:
     files: list
     program: str = "llama-server"
     whole: bool = False       # keeps its folders, for a program that isn't llama.cpp
+    beside: list = field(default_factory=list)   # files from elsewhere that it can't start without: (address, bytes, sha256)
+    windows: list = None      # its files there, when their names don't follow from the others
 
 
 @dataclass
@@ -54,6 +59,68 @@ class Engine:
     sampling: list = None     # of temperature and the like, those it takes; None: all of them
     note: str = ""            # what choosing it brings
     size: str = ""            # of the download, said until it is here
+    makes: str = ""           # one of MAKES, for one that doesn't write
+    make: Callable = None     # async (job, link) -> [(bytes, type)]: has it make something. It runs in the door
+    ready: str = "/health"    # answers once it can work
+    warm: tuple = None        # (path, body) of a small request that gets it going, so the first real one isn't slow
+    env: dict = field(default_factory=dict)    # what else it finds in its surroundings
+
+
+@dataclass
+class Written:
+    """A word of an engine's command line that is a file: Kite writes this text into it first."""
+    name: str
+    text: str
+
+
+@dataclass
+class Way:
+    """How a model can run: so much of the card, and so much of normal memory."""
+    card: int                 # 0 for one that runs on the processor
+    memory: int = 0
+    text: str = ""            # what that is like, when it isn't simply on the card
+    flags: dict = field(default_factory=dict)    # for the engine's command
+    slow: bool = False
+
+
+@dataclass
+class MediaSize:
+    label: str                # Q8, as it is in its name when there are two
+    title: str                # what to call it
+    files: dict               # what it is for -> (owner/repo/file, bytes). The first is the one that is only its own
+    ways: list                # from the quickest to the one that needs least of the card
+    note: str = ""
+    advise: bool = True       # False for one Kite only offers: larger, and hardly better
+
+    @property
+    def bytes(self):
+        return sum(count for _, count in self.files.values())
+
+
+@dataclass
+class Media:
+    """A model that makes pictures or music, or writes down speech."""
+    name: str
+    title: str
+    makes: str
+    kind: str
+    sizes: list
+    by: str = ""
+    about: str = ""
+    rank: int = 0             # how good it is beside the others that make the same; the best comes first
+    licence: str = ""
+    terms: str = ""           # what one may not do with it, in a sentence
+    address: str = ""         # where its licence is
+    edits: int = 0            # how many pictures it can begin with
+    likes: list = field(default_factory=list)    # sizes it is good at, the usual one first
+    step: int = 16            # its width and height are multiples of this
+    most: int = 0             # pixels, or seconds of music
+    usual: int = 60           # seconds of music, when the app doesn't say
+    facts: dict = field(default_factory=dict)    # what its engine's functions want to know
+    lyrics: str = ""          # "needed" when it can't do without
+    credit: tuple = ()        # (text, address) its licence wants shown
+    languages: list = field(default_factory=list)    # it understands, as en and the like
+    advise: bool = True       # False for one Kite only offers, and never picks for the user
 
 
 @dataclass
@@ -118,7 +185,7 @@ class Kite:
 
     def __init__(self):
         self.engines, self.settings, self.flag_makers, self.memories, self.advisers = [], [], [], [], []
-        self.hooks, self.suggestions, self.neighbours = [], [], []
+        self.hooks, self.suggestions, self.neighbours, self.media_models = [], [], [], []
         self.wrong = {}           # add-on -> the error one of its functions made
 
     # What an add-on declares is made into the right kinds here, where a mistake
@@ -133,7 +200,11 @@ class Kite:
             source.commit, source.options = str(source.commit), texts(source.options)
         else:
             source.tag, source.files = str(source.tag), texts(source.files)
-        functions(key, command=more.get("command"), models=more.get("models"))
+            source.windows = texts(source.windows)
+            source.beside = [(str(address), int(count), str(digest)) for address, count, digest in source.beside]
+        functions(key, command=more.get("command"), models=more.get("models"), make=more.get("make"))
+        if more.get("makes") and not (more["makes"] in MAKES and more.get("make") and more.get("command") and kinds):
+            raise ValueError(f"{key}: an engine that makes something needs makes=\"image\", \"music\" or \"transcript\", kinds, command and make")
         more["note"], more["size"] = text(more.get("note")), text(more.get("size"))
         self._replace(self.engines, Engine(key, str(title), source, texts(kinds), **more))
 
@@ -192,6 +263,19 @@ class Kite:
             raise ValueError(f"{name}: tables has to have one number for each size")
         self.suggestions.append(Suggestion(str(name), str(title), text(by), text(about), repo, sizes, texts(extra or ()), text(kind), texts(stems or ()), bool(spread), dict(facts or {}), tables, text(adapter), text(warning)))
 
+    def media(self, name, title, makes, kind, sizes, **more):
+        """A model that makes pictures or music or writes down speech, with the files of each of its sizes. `kind` says which
+        engines can run it, and `rank` where it stands among the others."""
+        if makes not in MAKES:
+            raise ValueError(f"{name}: makes has to be \"image\", \"music\" or \"transcript\"")
+        if not sizes or not all(isinstance(size, MediaSize) and size.files and size.ways for size in sizes):
+            raise ValueError(f"{name}: it needs at least one MediaSize, with its files and a Way to run it")
+        for size in sizes:
+            for place, count in size.files.values():
+                if not re.fullmatch(r"[\w.-]+/[\w.-]+/[\w./ +()-]+", place) or ".." in place or int(count) <= 0:
+                    raise ValueError(f"{name}: {place} has to look like owner/repo/file, with its size")
+        self.media_models[:] = [one for one in self.media_models if one.name != name] + [Media(str(name), str(title), makes, str(kind), list(sizes), **more)]
+
     def neighbour(self, unit, title, free=None):
         """Another program that uses the card, and the command that makes it let go."""
         self.neighbours.append((str(unit), str(title), shlex.split(free) if isinstance(free, str) else texts(free)))
@@ -216,7 +300,7 @@ def texts(some):
     return None if some is None else [some] if isinstance(some, str) else [str(one) for one in some]
 
 
-LISTS = ("engines", "settings", "flag_makers", "memories", "advisers", "hooks", "suggestions", "neighbours")
+LISTS = ("engines", "settings", "flag_makers", "memories", "advisers", "hooks", "suggestions", "neighbours", "media_models")
 
 
 def load(paths, guard=None, without=()):

@@ -27,6 +27,7 @@ ends what runs without a window, or after a crash.
   itself stores and logs nothing you say to a model on Windows either, but Windows
   may write parts of a chat to its page file, and nothing stops an engine from
   using the internet or the disk.
+- **Language models only.** Pictures, music and speech to text are only for Linux so far.
 - **Dory 2.0** needs its engine built on the PC, and for that Microsoft's C++ Build
   Tools and NVIDIA's CUDA Toolkit, both large. When they are missing, Kite says
   what to type to get them. The other models need neither.

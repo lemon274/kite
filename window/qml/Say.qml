@@ -36,6 +36,12 @@ QtObject {
     function both(names: var): string {
         return names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
     }
+    function language(code: string): string {
+        return names[code] ?? code;
+    }
+    readonly property var names: ({ "ar": "Arabic", "zh": "Chinese", "nl": "Dutch", "en": "English", "fr": "French", "de": "German", "el": "Greek", "it": "Italian", "ja": "Japanese", "ko": "Korean", "pl": "Polish", "pt": "Portuguese",
+                                    "es": "Spanish", "vi": "Vietnamese", "id": "Indonesian", "ru": "Russian", "th": "Thai", "tr": "Turkish", "hi": "Hindi", "ms": "Malay", "sv": "Swedish", "da": "Danish", "fi": "Finnish",
+                                    "cs": "Czech", "fa": "Persian", "hu": "Hungarian", "mk": "Macedonian", "ro": "Romanian", "uk": "Ukrainian", "bg": "Bulgarian", "hr": "Croatian", "yue": "Cantonese", "fil": "Filipino" })
     function many(count: real): string {
         return Math.round(count).toLocaleString(Qt.locale("en_US"), "f", 0);
     }

@@ -1,7 +1,10 @@
 # Kite
 
-Runs language models on this PC and gives your other apps one address for all
-of them. That is all it does: no chat window, and nothing is ever saved.
+Runs models on this PC and gives your other apps one address for all of them:
+language models, and models that make **pictures** and **music** or write down
+**speech**. That is all it does: no chat window, and nothing is ever saved.
+
+For language:
 
 - **Dory 2.0**, NVIDIA's looped model, with one to four loops
 - **Glimmer 1.5**, Meta's 30B model for code
@@ -11,6 +14,10 @@ of them. That is all it does: no chat window, and nothing is ever saved.
 - **Inkling 2 Mini**, Thinking Machines' looped 26B model for code and tools
 - **Ajax 9B**, PewDiePie's, for the app [Odysseus](https://github.com/odysseus-dev/odysseus) only
 - any other model llama.cpp can run
+
+For pictures, music and speech to text, Kite suggests the best open models of the
+moment, each in several sizes, and says which of them fit your PC: see
+[Pictures, music and speech](#pictures-music-and-speech).
 
 Open **Kite** from the app launcher, press **Get it**, and point an app at
 `http://127.0.0.1:8085/v1` with the name `dory-2.0`, `glimmer-1.5`, `nemochonk`, `qwen4`,
@@ -23,6 +30,7 @@ when an app asks for it, and leaves the card after 15 minutes without a request.
 
 ```
 kite add dory-2.0          get a model; a Hugging Face link works too
+kite add pictures          what there is for pictures; also music, and speech
 kite remove NAME           delete one
 kite list                  the models here, and what apps call them
 kite load dory-2.0@4       put one on the card, here with four loops
@@ -42,6 +50,84 @@ that serves other devices, type `kite serve`; Ctrl+C ends it.
 An app can choose a setting itself, with an `@` in the model's name:
 `dory-2.0@4`, `glimmer-1.5@low`. A second size of a model gets a name with its
 size in it, such as `dory-2.0:q8_0`; the first keeps the plain one.
+
+## Pictures, music and speech
+
+Under **Add a model** there are four kinds: Language, Pictures, Music and Speech to
+text. Kite marks the best model that fits this PC. The others are there too, also those
+that are too large: Kite says so, and lets you get them anyway.
+
+| | | licence |
+|---|---|---|
+| Pictures | Ming-Image 0.2 | MIT |
+| | MiniMax H3 Image | MiniMax's own; not for the USA, the EU, the United Kingdom and South Korea |
+| | Qwen-Image 2.1 Turbo, changes pictures too | not for commercial use |
+| | FLUX.3 Klein, changes pictures too | FLUX's own, with limits for companies |
+| | Z-Image Turbo | Apache 2.0 |
+| | FLUX.2 Klein 4B, for small cards, changes pictures too | Apache 2.0 |
+| Music | [ACE Music](https://acemusic.ai) V1 Flash | ACE's own, with limits for large companies |
+| | MiniMax Music 3, songs with words only | MiniMax's own, with limits for companies |
+| Speech to text | Cohere Transcribe 2, 14 languages | Apache 2.0 |
+| | Qwen3-ASR, 30 languages | Apache 2.0 |
+
+This is only for Linux so far; on Windows Kite still runs language models only. The two models by
+MiniMax and Z-Image have not been tried yet.
+
+Pictures run on [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), music and
+speech on [audio.cpp](https://github.com/0xShug0/audio.cpp). Kite gets them with the first model that needs them.
+
+### What apps call
+
+Everything is under `http://127.0.0.1:8085/v1`. Pictures and speech work like OpenAI's API,
+which has nothing for music, so that address is Kite's own.
+
+```
+curl http://127.0.0.1:8085/v1/images/generations -H 'Accept: image/png' -o kite.png \
+  --json '{"prompt": "A red kite over a green hill", "size": "1024x1024"}'
+
+curl http://127.0.0.1:8085/v1/music/generations -H 'Accept: audio/*' -o song.mp3 \
+  --json '{"prompt": "Calm folk, soft voice", "lyrics": "[verse]\nThe wind is high", "seconds": 60}'
+
+curl http://127.0.0.1:8085/v1/audio/transcriptions -F file=@recording.mp3
+```
+
+| | |
+|---|---|
+| `GET /v1/models` | All models. `architecture.output_modalities` says what each makes: `text`, `image`, `audio`, or `transcription` for speech to text. With it come `sizes` or `max_seconds` or `languages`, `seconds` (how long one picture, or a minute of music or speech, takes here) and `loaded`. Asking loads nothing. |
+| `POST /v1/images/generations` | `prompt`, and if you like `model`, `size`, `n`, `seed`, `steps`, `guidance`, `negative_prompt`, `output_format` (png, jpeg, webp). |
+| `POST /v1/images/edits` | The same with one or more pictures as `image`, and maybe a `mask`, as a form or as base64 in JSON. |
+| `POST /v1/music/generations` | `prompt`, and `lyrics`, `seconds`, `language`, `seed`, `output_format` (mp3, wav, flac). |
+| `POST /v1/audio/transcriptions` | A form with `file`, and `language`, `response_format` (json, text, srt, vtt, verbose_json), `timestamp_granularities[]`, `stream`. |
+| `GET`, `DELETE /v1/jobs/{id}` | How far a job is, and stopping it. |
+| `GET`, `POST /v1/settings` | What has the card when, below. Only for apps on this PC. |
+| `POST /v1/models/unload` | Takes the models off the card, or the one named as `model`, once they are done. With `"now": true` at once. Only for apps on this PC. |
+
+Without a `model` the one that is loaded is used, or else the best one here. The answer has the
+picture or the song as `b64_json`; with an `Accept` header as above it is the file itself. When the
+app hangs up, the work stops.
+
+With `"async": true` the answer is a job at once: `{"id", "status", "progress", "seconds_left", "error", ...}`.
+Its status is `queued`, `loading`, `running`, `completed`, `failed` or `cancelled`. A picture under way has a small
+`preview`, and a recording the `text` so far. `GET /v1/jobs/{id}/content` gives the result, `?n=1` the second
+of several. It is only in memory: once fetched it is gone, and after ten minutes in any case.
+
+Other formats than WAV need `ffmpeg`.
+
+### Who has the card
+
+One picture or song is made at a time. When the card has no room for both, the language model
+makes way for it and the other way round, but never in the middle of an answer: each waits until the
+other is done. What comes after is up to you, in Settings or from an app:
+
+- `after`: `stay` keeps the model for pictures or music on the card, for whoever makes many. With `back` the
+  language model comes back at once.
+- `listen`: speech to text runs on the `processor`, so it never makes a chat or a picture wait. With `card` it goes
+  there when there is room right then.
+- `quiet`: after how many minutes without a request a model leaves: `5`, `15`, `60`, or `0` for never.
+
+```
+curl http://127.0.0.1:8085/v1/settings --json '{"after": "back"}'
+```
 
 ## Adding a feature
 
@@ -94,6 +180,7 @@ What `setup(kite)` can call:
 | `kite.memory(kinds, count)` | How much of the card a chat takes, when Kite's own sum isn't right for it. |
 | `kite.on_request(look)` | Sees each request, and may change `request.body`, also the model's name in it. |
 | `kite.suggest(name, title, ...)` | A model on the first screen. With `facts`, some of what its file says of itself, Kite tells whether it fits the PC. `adapter` names a LoRA file it can't do without, and `warning` is said before one gets it. |
+| `kite.media(name, title, makes, kind, sizes, ...)` | A model that makes an `"image"`, `"music"` or a `"transcript"`. Each `MediaSize` has its files and the `Way`s it can run: how much of the card and of normal memory each takes. `rank` is its place among the others. Its engine is a `kite.engine(...)` with the same `makes` and a function `make(job, link)`, as in `addons/pictures.py`. A newer, better model or engine is one more such file. |
 | `kite.neighbour(unit, title, free)` | Another program that uses the card, and the command that makes it let go. |
 
 A mistake in an add-on never stops Kite. What fails is left out: the whole file
@@ -207,7 +294,7 @@ llama.cpp was as fast or faster, so Kite offers it for these two only.
 
 ## Nothing is saved
 
-Four programs, and only two of them ever see a chat:
+Four programs, and only two of them ever see a chat, a prompt or a recording:
 
 ```
 apps ──► door ──► engine (such as llama.cpp, one for each loaded model)
@@ -271,7 +358,7 @@ mkdir -Force "$HOME\.pi\agent\extensions" | Out-Null; irm https://raw.githubuser
 pi's own `/login` isn't needed, and its llama.cpp entry is for another program.
 Open Kite, start pi again and choose one with `/model`. Each comes with the context, thinking
 and pictures it has in Kite, and what you add to Kite later is there the next time
-pi starts. pi needs room to work: give the model a context of 64K or more in Kite if
+pi starts. The models for pictures, music and speech aren't for pi, so it doesn't list them. pi needs room to work: give the model a context of 64K or more in Kite if
 the card allows it. For a Kite on another PC, set `KITE_URL` to its address, such as
 `http://192.168.1.20:8085/v1`, and `KITE_KEY` to its key if it asks for one. pi
 learns the same from there.

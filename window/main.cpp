@@ -280,8 +280,10 @@ void takePicture(QGuiApplication &app, QQuickWindow *window) {
         return;
     if (const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split('x'); size.size() == 2)
         window->resize(size[0].toInt(), size[1].toInt());
-    if (const QString page = qEnvironmentVariable("KITE_WINDOW_PAGE"); !page.isEmpty())
-        window->setProperty("open", page);
+    if (const QString page = qEnvironmentVariable("KITE_WINDOW_PAGE"); !page.isEmpty()) {
+        window->setProperty("adding", page.startsWith("add:") ? page.mid(4) : QString());
+        window->setProperty("open", page.startsWith("add:") ? QStringLiteral("add") : page);
+    }
     if (const double down = qEnvironmentVariable("KITE_WINDOW_DOWN").toDouble(); down > 0)
         QTimer::singleShot(700, window, [window, down] { window->setProperty("scrolled", down); });
     QTimer::singleShot(1200, &app, [window, shot] {

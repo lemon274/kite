@@ -110,6 +110,17 @@ def files(repo):
             "sizes": sizes, "pictures": sorted(pictures, key=lambda file: file["size"]), "adapters": adapters, "gated": bool(info.get("gated"))}
 
 
+def exactly(repo, paths):
+    """These files of a repository, whatever kind they are: {path: {path, size, sha256}}, and its version."""
+    info = get_json(f"{HUB}/api/models/{urllib.parse.quote(repo)}?blobs=true")
+    if info.get("gated"):
+        raise Problem(f"{repo} is behind a sign-in by now, so Kite can't get it.", 404)
+    found = {one.get("rfilename"): one for one in info.get("siblings", [])}
+    if gone := [path for path in paths if path not in found]:
+        raise Problem(f"{gone[0]} isn't on Hugging Face any more.", 404)
+    return info.get("sha", ""), {path: {"path": path, "size": int(found[path].get("size") or 0), "sha256": (found[path].get("lfs") or {}).get("sha256", "")} for path in paths}
+
+
 def base_of(info):
     """The model these files were made from, by the one who first made it."""
     base = (info.get("cardData") or {}).get("base_model") or ""
