@@ -124,8 +124,9 @@ def real():
     true(ask(base + "/chat/completions", {**question, "stream": True}).rstrip().endswith("data: [DONE]"), "and piece by piece")
     sys.path.insert(0, str(SOURCE / "windows"))
     from kite_windows.words import WORDS
-    parts = json.loads(next(new for new in WORDS["Connect.qml"].values() if "irm" in new))
-    line = parts[0] + base + "/chat/completions" + parts[1] + json.dumps({"model": name, "messages": [{"role": "user", "content": "Say hello"}]}, separators=(",", ":")) + parts[2]
+    line = next(new for new in WORDS["Connect.qml"].values() if "irm" in new)
+    parts = [line.split('"')[3], line.split('base + "')[1].split('" + JSON')[0], line.rsplit(' + "', 1)[1].removesuffix('",')]
+    line = parts[0] + base + parts[1] + json.dumps({"model": name, "messages": [{"role": "user", "content": "Say hello"}]}, separators=(",", ":")) + parts[2]
     said = run("powershell", "-NoProfile", "-Command", line)
     true(said.strip() and "irm :" not in said, "the line in the window that tries it works in PowerShell")
     said = kite("status")
