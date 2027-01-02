@@ -24,7 +24,7 @@ def run():
         def is_ours(self, peer):
             """Only programs of the user who is signed in here. Other devices too when the user wants that."""
             if self.state["network"]:
-                return network.near(peer[0])
+                return network.near(peer[0], self.state["key"])
             asker = api.asker(peer, self.state["port"])
             return asker is not None and api.session(asker) == api.session()
 

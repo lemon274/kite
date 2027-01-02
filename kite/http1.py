@@ -13,9 +13,9 @@ REASONS = {200: "OK", 202: "Accepted", 204: "No Content", 400: "Bad Request", 40
 
 
 class Bad(Exception):
-    def __init__(self, status, text):
+    def __init__(self, status, text, code=""):
         super().__init__(text)
-        self.status, self.text = status, text
+        self.status, self.text, self.code = status, text, code       # code: a word for apps, where the number says too little
 
 
 def parse_head(data):
@@ -117,6 +117,6 @@ def answer(status, value, headers=None):
     return head(status, {"Content-Type": "application/json", "Content-Length": len(body), "Connection": "close", **(headers or {})}) + body
 
 
-def error(status, text, headers=None):
+def error(status, text, headers=None, code=""):
     kind = "invalid_request_error" if status < 500 else "server_error"
-    return answer(status, {"error": {"message": text, "type": kind, "code": status, "param": None}}, headers)
+    return answer(status, {"error": {"message": text, "type": kind, "code": code or status, "param": None}}, headers)

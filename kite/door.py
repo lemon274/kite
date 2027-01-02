@@ -110,7 +110,7 @@ class Door:
         """Only this user's programs, which Linux lists as the owners of their
         connections. Other devices too when the user wants that, but never the internet."""
         if self.state["network"]:
-            return network.near(peer[0])
+            return network.near(peer[0], self.state["key"])
         if self.tables is None:
             return True
         ours = f":{self.state['port']:04X}".encode()
@@ -225,7 +225,7 @@ class Door:
                 body = await http1.read_body(reader, headers, budget)
                 await self.model(path, headers, body, reader, writer, allowed)
         except (http1.Bad, Problem) as bad:
-            writer.write(http1.error(bad.status, bad.text, allowed))
+            writer.write(http1.error(bad.status, bad.text, allowed, bad.code))
         except (ConnectionError, asyncio.CancelledError):
             pass
         except Exception as error:  # its text may quote the request
@@ -356,7 +356,7 @@ class Door:
             if not over.done():                  # the app has hung up, so nobody wants it any more
                 return
             if job.status != "completed":
-                raise http1.Bad(job.code, job.error)
+                raise http1.Bad(job.code, job.error, job.word)
             if makes == "transcript" or re.search(r"\b(?:audio|image)/", headers.get("accept", "")) and "json" not in headers.get("accept", ""):
                 await self.hand_over(job, 0, writer, allowed)
             else:
@@ -378,14 +378,14 @@ class Door:
                 return
             if sent is None:
                 if over.done() and job.status != "completed":
-                    raise http1.Bad(job.code, job.error)
+                    raise http1.Bad(job.code, job.error, job.word)
                 writer.write(http1.head(200, {"Content-Type": "text/event-stream", "Cache-Control": "no-store", "Connection": "close", **allowed}))
                 sent = ""
             text = studio.joined(one[0] for one in job.heard)
             events = [{"type": "transcript.text.delta", "delta": text[len(sent):]}] if len(text) > len(sent) else []
             sent = max(sent, text, key=len)
             if over.done():
-                events.append({"type": "transcript.text.done", "text": text} if job.status == "completed" else {"type": "error", "error": {"message": job.error, "code": job.code}})
+                events.append({"type": "transcript.text.done", "text": text} if job.status == "completed" else {"type": "error", "error": {"message": job.error, "code": job.word or job.code}})
             for event in events:
                 writer.write(b"data: " + json.dumps(event, ensure_ascii=False).encode() + b"\n\n")
             await asyncio.wait_for(writer.drain(), 60)
@@ -411,7 +411,7 @@ class Door:
         elif job.ended is None:
             raise http1.Bad(409, "It isn't done yet.")
         elif job.status != "completed":
-            raise http1.Bad(job.code, job.error)
+            raise http1.Bad(job.code, job.error, job.word)
         else:
             n = urllib.parse.parse_qs(query).get("n", ["0"])[0]
             if not n.isdecimal() or int(n) >= len(job.files):
@@ -498,7 +498,7 @@ class Door:
     async def forward(self, request, name, headers, raw, changed, writer, allowed):
         grant = await self.ask(want=request.model["id"] if request.model else None, chosen=request.chosen, called=name[:100])
         if "refuse" in grant:
-            raise http1.Bad(grant.get("status", 503), grant["refuse"])
+            raise http1.Bad(grant.get("status", 503), grant["refuse"], grant.get("code", ""))
         engine = grant["engine"]
         number, ended, started = self.next(), False, time.monotonic()
         try:

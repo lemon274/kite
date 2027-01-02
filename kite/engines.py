@@ -22,7 +22,7 @@ from pathlib import Path
 
 from . import hub, sandbox
 from .addons import Git, Release, Written
-from .common import Problem, read_json, where, write_json
+from .common import FULL, Problem, read_json, where, write_json
 
 CUDA = Path("/opt/cuda")
 CUDA_FILES = ("libcudart.so.*", "libcublas.so.*", "libcublasLt.so.*")
@@ -306,10 +306,11 @@ async def _build(source, work, stop, tell):
 
 # ---------------------------------------------------------- running an engine
 
+NO_ROOM = "The graphics card is too full for it."
 REASONS = [  # what llama.cpp says when a model doesn't load, and what it means
     (r"unknown model architecture|unsupported model architecture|unknown projector type", "This model is newer than this version of llama.cpp. Update llama.cpp in Settings."),
     (r"not within the file bounds|invalid magic|failed to read (?:magic|key-value|tensor)|wrong number of tensors|missing tensor", "The model's file is damaged or incomplete. Remove it and get it again."),
-    (r"CUDA error: out of memory|cudaMalloc failed|unable to allocate CUDA|failed to allocate compute|failed to create context|failed to initialize the context|out of memory", "The graphics card is too full for it."),
+    (r"CUDA error: out of memory|cudaMalloc failed|unable to allocate CUDA|failed to allocate compute|failed to create context|failed to initialize the context|out of memory", NO_ROOM),
     (r"failed to allocate buffer|cannot allocate memory", "There isn't enough normal memory for it."),
     (r"chat template parsing error", "The model's own chat template has an error, so llama.cpp refuses it."),
     (r"failed to load multimodal model", "Its picture part doesn't fit this version of llama.cpp. Switch Pictures off, or update llama.cpp in Settings."),
@@ -327,6 +328,7 @@ class Running:
         self.process = self.folder = self.failure = self.ending = None
         self.inside = 0              # the first process in the sandbox, as this PC numbers it
         self.on_card, self.took = 0, 0.0
+        self.work = self.room = 0    # of the card: what it needs while it makes something, and what there was for it when it began
         self.gone, self.quiet = asyncio.Event(), None
         self.output = collections.deque(maxlen=400)
         self.words = 0               # written since it was loaded
@@ -459,7 +461,7 @@ class Running:
         text = "\n".join(self.output)
         for pattern, reason in REASONS:
             if re.search(pattern, text, re.IGNORECASE):
-                return Problem(reason if self.engine.llama else reason.replace("llama.cpp", self.engine.title), detail=text[-3000:])
+                return Problem(reason if self.engine.llama else reason.replace("llama.cpp", self.engine.title), detail=text[-3000:], code=FULL if reason is NO_ROOM else "")
         if self.state == "leaving":
             return Problem("It was stopped before it was ready.")
         return Problem("Its program stopped while it was loading.", detail=text[-3000:])

@@ -7,6 +7,7 @@ import socket
 from pathlib import Path
 
 HOME = [ipaddress.ip_network(block) for block in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12")]
+TAILSCALE = ipaddress.ip_network("100.64.0.0/10")      # a private network over the internet. Some providers give these addresses to their customers too
 UFW = Path("/etc/ufw")
 
 
@@ -27,9 +28,10 @@ def names():
     return [name + end for end in ("", ".local", ".lan", ".home.arpa")] if name else []
 
 
-def near(peer):
-    """Whether a connection comes from this PC or a private network, not the internet."""
-    return ipaddress.ip_address(peer).is_private
+def near(peer, key=""):
+    """Whether a connection comes from this PC or a private network, not the internet. From Tailscale only when others need the key."""
+    peer = ipaddress.ip_address(peer)
+    return peer.is_private or bool(key) and peer in TAILSCALE
 
 
 def opening(port, here, ufw=UFW):

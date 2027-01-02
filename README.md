@@ -115,9 +115,23 @@ Other formats than WAV need `ffmpeg`.
 
 ### Who has the card
 
-One picture or song is made at a time. When the card has no room for both, the language model
-makes way for it and the other way round, but never in the middle of an answer: each waits until the
-other is done. What comes after is up to you, in Settings or from an app:
+Whoever asks for a model gets it. When the card has no room for both, the other one makes way, whether
+it writes, draws or sings, but never in the middle of an answer: each waits until the other is done. That
+counts for a model that is loaded too, as some need much more room while they work than while they rest.
+One picture or song is made at a time.
+
+If an engine still gets no memory, Kite starts it anew with the card to itself, and then in a way that needs
+less. In that time a job's status is `queued` or `loading` again, and its progress starts from 0. Only when that
+fails too is there an error, with the status 503 and `"code": "card_full"`, in the answer and in the job:
+
+```
+{"error": {"message": "ACE Music V1 Flash can't make this: the graphics card is too full for it. Blender is using 9.0 GB of it. ...", "type": "server_error", "code": "card_full", "param": null}}
+```
+
+It is then another program that has the card, or the model is too large for it. In all other errors `code` is a
+number, that of the status. All of this is the same for apps on other devices.
+
+What comes after is up to you, in Settings or from an app:
 
 - `after`: `stay` keeps the model for pictures or music on the card, for whoever makes many. With `back` the
   language model comes back at once.
@@ -198,6 +212,9 @@ To let in only the devices you choose, turn on **Ask them for a key** below it, 
 type `kite network key`. An app on another device then gives that key as its API
 key. This PC's own apps never need one. The key travels unencrypted as well, so it
 keeps out who is on your network, not who can listen in on it.
+
+With a key, devices in your **Tailscale** network can use Kite too, at this PC's Tailscale address. Without one
+Kite refuses them, since some internet providers give such addresses to strangers.
 
 If this PC's firewall (ufw) is in the way, Settings shows the command that opens it.
 

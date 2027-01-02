@@ -21,7 +21,7 @@ out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
 export -f run; export here source out
 bad=0
 for file in "$source"/tests/test_*.py "$source"/windows/tests/test_*.py; do
-  [ "$(basename "$file")" = test_studio.py ] && continue      # pictures, music and speech are only for Linux so far
+  case "$(basename "$file")" in test_studio.py|test_room.py) continue;; esac      # pictures, music and speech are only for Linux so far
   awk -v file="$(basename "$file" .py)" '
     /^class /{name=$2; sub(/[(:].*/, "", name); count=0}
     /^    (async )?def test_/{line=$0; sub(/.*def /, "", line); sub(/[(].*/, "", line)

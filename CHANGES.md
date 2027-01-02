@@ -3,6 +3,12 @@
 Each release has its part here, and what starts with a dash is also shown in
 Kite's Settings. The number is the one in `kite/__init__.py`.
 
+## 2.1
+
+- Whoever asks for a model gets it: Kite's other models leave the card by themselves once they are done, also for one that is loaded and needs more room to work. If there still isn't enough, Kite tries again with the card to itself, and then in a way that needs less.
+- When another program has the card, the error says which, and apps can tell by its code, `card_full`.
+- Devices in your Tailscale network can use Kite when you ask other devices for a key.
+
 ## 2.0
 
 - Kite makes pictures and music and writes down speech. Under Add a model there are four kinds: Language, Pictures, Music and Speech to text.

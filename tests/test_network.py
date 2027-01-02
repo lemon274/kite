@@ -105,6 +105,9 @@ class Rules(unittest.TestCase):
     def test_who_is_near(self):
         for peer, near in (("127.0.0.1", True), ("192.168.1.9", True), ("10.1.2.3", True), ("172.17.0.2", True), ("8.8.8.8", False), ("172.32.0.1", False), ("192.169.1.1", False)):
             self.assertEqual(network.near(peer), near, peer)
+            self.assertEqual(network.near(peer, "key"), near, peer)
+        for peer, near in (("100.64.0.1", True), ("100.101.102.103", True), ("100.127.255.254", True), ("100.63.255.255", False), ("100.128.0.1", False)):      # Tailscale's, and those beside them
+            self.assertEqual((network.near(peer), network.near(peer, "key")), (False, near), peer)
 
     def test_the_firewall(self):
         shut = "sudo ufw allow from 192.168.0.0/16 to any port 8085 proto tcp"

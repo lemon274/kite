@@ -19,10 +19,11 @@ from pathlib import Path
 from . import PORT, VERSION, addons, engines, fits, getting, hub, memory, network, sampling, sandbox, update
 from .addons import Git, Release
 from .card import Card, program
-from .common import Paths, Problem, gb, read_json, told, where, write_json
+from .common import FULL, Paths, Problem, gb, read_json, told, where, write_json
 from .models import Library, plain
 
 MAKERS = ("image", "music")          # these take the card, and a language model makes way for them
+NOISE = 1 << 28     # what the free part of the card goes up and down by itself
 BIG = 1 << 30       # another program with this much of the card "has" it
 LONG = 100          # tokens: a shorter reply says little about how fast a model writes
 LOOKS = {"": "Like the desktop", "light": "Light", "dark": "Dark"}
@@ -67,6 +68,8 @@ class Manager:
         self.pc, self.kite_newer = {"memory": None, "disk": None}, None
         self.build, self.stop_update = update.build(), threading.Event()
         self.displaced, self.wanted = None, 0    # the language model that made way for pictures or music, and how many of those wait for the card
+        self.over = collections.deque(maxlen=8)  # engines that have ended, for what is still to be said of them
+        self.tight = {}            # (model, what one way of it takes of the card) -> the room with which that wasn't enough after all
         self.stays = True          # or it ends with the terminal that asks, as no window is open
 
     # -------------------------------------------------------------- starting
@@ -333,9 +336,9 @@ class Manager:
             return not asking["left"] and self.door_writer is door
 
         try:
-            grant = await self.want(message.get("want"), message.get("chosen") or {}, message.get("called", ""), waits)
+            grant = await self.want(message.get("want"), message.get("chosen") or {}, message.get("called", ""), waits, message.get("broken"))
         except Problem as problem:
-            grant = {"refuse": problem.text, "status": problem.status}
+            grant = {"refuse": problem.text, "status": problem.status, "code": problem.code}
         except Exception as error:
             self.inner.append(where(error))
             grant = {"refuse": "Something went wrong in Kite.", "status": 500}
@@ -347,12 +350,14 @@ class Manager:
             self._rest(one)
 
     async def _wish(self, message, door):
-        """What an app on this PC may do itself: free the card, and say what has it when."""
+        """What an app on this PC may do itself: free the card, and say what has it when. And `over`, the door's own: a job that had no room twice."""
         self.asking.pop(message["ask"], None)
         wish, answer = message.get("wish") or {}, {}
         try:
             if message["do"] == "unload":
                 answer["value"] = {"unloaded": [one.model.name for one in await self._free_card(str(wish.get("model") or ""), wish.get("now") is True)]}
+            elif message["do"] == "over":
+                await self._give_up(int(wish["engine"]), wish.get("sure") is True)
             else:
                 if unknown := set(wish) - set(APPS):
                     raise Problem(f"Apps can't set {', '.join(sorted(unknown))[:100]}. They can set {', '.join(APPS)}.", 400)
@@ -363,7 +368,7 @@ class Manager:
                     self.change(key, value)
                 answer["value"] = {**{key: self.settings[key] for key in APPS}, "choices": APPS}
         except Problem as problem:
-            answer = {"refuse": problem.text, "status": problem.status}
+            answer = {"refuse": problem.text, "status": problem.status, "code": problem.code}
         if self.door_writer is door:
             self.to_door(answer=message["ask"], **answer)
 
@@ -509,17 +514,27 @@ class Manager:
 
     def _way(self, model):
         """How a model that makes things runs with what is free now. Without enough normal memory the whole PC would stand still, so then it doesn't."""
-        free, spare = self.card.free, addons.free_memory()
+        free, spare = self._spare(), addons.free_memory()
         fitting = [way for way in model.ways if not spare or way.memory + (1 << 30) <= spare]
         if not fitting:
             least = min(way.memory for way in model.ways)
             raise Problem(f"{model.title} needs {gb(least + (1 << 30))} of normal memory now, and only {gb(spare)} is free. Close something large, or choose a smaller size.")
-        return next((way for way in fitting if way.card <= free), min(fitting, key=lambda way: way.card))
+        return next((way for way in fitting if way.card <= free and not self._too_tight(model, way)), min(fitting, key=lambda way: way.card))
 
     def _listens(self, model):
         """How one that writes down speech runs: on the processor, so that it never waits for the card. On the card only when the user wants that, and it has room right now."""
         ways = [way for way in model.ways if way.card] if self.settings["listen"] == "card" and not self.turn.locked() else []
-        return next((way for way in ways if way.card + (1 << 29) <= self.card.free), None) or next((way for way in model.ways if not way.card), None)
+        return next((way for way in ways if way.card + (1 << 29) <= self._spare() and not self._too_tight(model, way)), None) or next((way for way in model.ways if not way.card), None)
+
+    def _too_tight(self, model, way):
+        """It was tried with as much room as there is now, and that wasn't enough."""
+        room = self.tight.get((model.id, way.card))
+        return room is not None and self._spare() < room + NOISE
+
+    @staticmethod
+    def _steps_aside(model):
+        """Speech goes to the processor when the card has no room, rather than send anybody away."""
+        return model.makes == "transcript" and any(not way.card for way in model.ways)
 
     def _reckon(self, model, engine, settings, labels):
         if model.makes:
@@ -565,8 +580,8 @@ class Manager:
 
     # ----------------------------------------------------------- giving models
 
-    async def want(self, id_, chosen, called, waits=None):
-        """An app asks. It gets a place to send its request, or a reason why not."""
+    async def want(self, id_, chosen, called, waits=None, broken=None):
+        """An app asks. It gets a place to send its request, or a reason why not. `broken` is the engine that had no room for it just now."""
         if self.asleep:
             raise Problem("The PC is going to sleep.")
         model = next((model for model in self.models() if model.id == id_), None) if id_ else self.default()
@@ -579,10 +594,16 @@ class Manager:
         began = time.monotonic()
         self.wanted += model.makes in MAKERS
         try:
+            if broken:
+                await self._start_over(model, broken, waits)
             while True:
                 one = await self.ready(model, chosen, waits=waits, began=began)
                 if one.state == "ready":
                     break
+        except Problem:
+            if model.makes in MAKERS:
+                self._soon_back()
+            raise
         finally:
             self.wanted -= model.makes in MAKERS
         one.busy += 1
@@ -633,19 +654,21 @@ class Manager:
             wanted = self.plan(model)[1] if own else chosen
             return next((one for one in self.running.values() if one.state == "ready" and self._suits(one, model, wanted)), None)
 
-        if one := there():
+        if (one := there()) and not one.work:
             return one
         if model.makes == "transcript" and self.settings["listen"] == "card":
-            await self.card.look()
+            await self._look()
         way = self._listens(model) if model.makes == "transcript" else None
         async with self.turn if not way or way.card else self.aside:
             if one := there():
-                return one
+                if not one.work or await self._room_to_work(one, still):
+                    return one
+                way = way and next((way for way in model.ways if not way.card), way)
             still()
             return await self._load(model, chosen, by_user, anyway, still, way)
 
-    async def _load(self, model, chosen, by_user, anyway, still, way=None):
-        """`way` is how one runs that has settled that already."""
+    async def _load(self, model, chosen, by_user, anyway, still, way=None, again=2):
+        """`way` is how one runs that has settled that already. `again`: how often it may be tried once more, with all the room there is or with less, when it gets too little."""
         engine = self.engine_of(model, chosen)
         build = self.build_of(engine)
         if self.sandbox_trouble:
@@ -682,12 +705,14 @@ class Manager:
                 need = {**need, "total": way.card, "least": way.card}
                 if (spare := addons.free_memory()) and spare < way.memory + (1 << 29):
                     raise Problem(f"{model.title} needs {gb(way.memory)} of normal memory, and only {gb(spare)} is free. Close something large, or choose a smaller size.")
-            flags = {"threads": threads(), **model.media.facts, **(way or self._way(model)).flags}
+            settled = way or self._way(model)
+            flags = {"threads": threads(), **model.media.facts, **settled.flags}
         else:
             self.displaced = None            # apps have a language model again
         # Nothing waits between here and the list of what is running, so going to sleep can't miss it.
         self.count += 1
         one = engines.Running(self.count, model, engine, build, flags, labels, need)
+        one.work, one.room = settled.card if model.makes else 0, self._spare()
         one.wish, one.loads, one.asked_by_user = False, {"engine", *(setting.key for setting in settings if setting.args)}, by_user
         self.running[one.number] = one
         self.tell_door()
@@ -704,17 +729,19 @@ class Manager:
                 shutil.rmtree(one.folder, ignore_errors=True)
             if one.state == "leaving" or one.given_up:
                 raise Problem(f"Loading {model.title} was stopped.") from None
+            if again and getattr(problem, "code", "") == FULL and await self._more_room(one, still):
+                return await self._load(model, chosen, by_user, anyway, still, way and self._listens(model), again - 1)
             if not isinstance(problem, Problem):
                 problem = Problem(f"The add-on with its engine has a mistake: {told(problem)}")
             if engine.command and isinstance(engine.source, Release) and number(build.version) > number(engine.source.tag) and self.previous([engine]):
                 problem.text += f" {engine.title} {build.version} is newer than the one Kite was tried with. If this began with it, go back to the one before in Settings."
+            if problem.code == FULL:
+                problem.text += await self._who_has_it()
             self.troubles[model.id] = {"title": f"{model.title} didn't load", "text": problem.text, "detail": problem.detail, "actions": [{"do": "load", "model": model.id, "chosen": dict(chosen), "label": "Try again"}]}
             self.crashes.setdefault(model.id, []).append(time.monotonic())
             self.changed()
-            raise Shown(f"{model.title} didn't load. {problem.text}") from None
-        await self.card.look()
-        ours = one.pids()
-        one.on_card = sum(used for pid, used in self.card.programs if pid in ours)
+            raise Shown(f"{model.title} didn't load. {problem.text}", code=problem.code) from None
+        await self._look()
         self.facts["loads"][model.id] = round(one.took, 1)
         if not model.makes:
             self.settings["last"] = model.id
@@ -725,9 +752,24 @@ class Manager:
         self.changed()
         return one
 
+    async def _look(self):
+        """At the card, and at what Kite's own models have of it now. Some give a part back while they rest."""
+        await self.card.look()
+        for one in self.running.values():
+            if one.state == "ready" and one.need["total"]:
+                ours = one.pids()
+                one.on_card = sum(used for pid, used in self.card.programs if pid in ours) or one.on_card
+
     @staticmethod
-    def _room(free, ones):
-        return free + sum(one.on_card or one.need["least"] for one in ones)
+    def _still_takes(one):
+        """One at work may not have all of it yet, and nobody else can count on that part."""
+        return max(0, one.work - one.on_card) if one.busy and one.on_card else 0
+
+    def _spare(self):
+        return max(0, self.card.free - sum(map(self._still_takes, self.running.values())))
+
+    def _room(self, free, ones):
+        return free + sum((one.on_card or one.need["least"]) + self._still_takes(one) for one in ones)
 
     def _first_to_go(self, running, need, free):
         """Those that aren't writing, if they are enough. Of them the one that
@@ -743,7 +785,7 @@ class Manager:
 
     def _would_go(self, model, need):
         """The other models that would leave the card for this one, as _make_room has it."""
-        running, free = [one for one in self._on_card() if one.state != "gone"], self.card.free
+        running, free = [one for one in self._on_card() if one.state != "gone"], self._spare()
         if not self.card.total or not need["total"]:
             return []
         other = self.card.biggest(but=self._our_pids())
@@ -768,23 +810,16 @@ class Manager:
                 if not by_user:
                     self.switches.append(time.monotonic())
 
-        async def give_way(one):
-            """A picture or a song waits for as long as a reply takes, and a chat for a song: neither cuts the other off."""
-            was = one.chosen
-            await self.leave(one, patience=None if model.makes or one.model.makes else 120, still=still)
-            if model.makes and not one.model.makes:
-                self.displaced = (one.model, was)
-
-        await self.card.look()
+        await self._look()
         if not self.card.total:
             return await switch()
 
         def room(ones):
-            return self._room(self.card.free, ones)
+            return self._room(self._spare(), ones)
 
         async def make_way():
-            while need["total"] > self.card.free and (running := self._on_card()):
-                await give_way(self._first_to_go(running, need, self.card.free))
+            while need["total"] > self._spare() and (running := self._on_card()):
+                await self._give_way(self._first_to_go(running, need, self._spare()), model, still)
                 if not by_user:
                     self.switches.append(time.monotonic())
 
@@ -792,15 +827,14 @@ class Manager:
         while True:
             other = self.card.biggest(but=self._our_pids())
             taken = other is not None and other[1] >= BIG
-            unit, name = await asyncio.to_thread(program, other[0]) if taken else ("", "")
-            title, free = next(((title, free) for known, title, free in self.kite.neighbours if known == unit), (name, None))
+            title, free = await self._called(other[0]) if taken else ("", None)
             ours = room(self._on_card())
             # One that would only like more room gets it from a neighbour that may be sent away.
             likes = ours < need["total"] and free and self.settings["free_card"] and free not in freed
             if anyway or not taken or ours >= need["least"] and not likes:   # else they would leave for nothing
                 await switch()
                 await make_way()
-                if need["least"] <= self.card.free or anyway:
+                if need["least"] <= self._spare() or anyway:
                     return
             if not taken:
                 break
@@ -819,10 +853,122 @@ class Manager:
             if not by_user and time.monotonic() - self.warned > 600:
                 self.warned = time.monotonic()
                 self.notify(f"{model.title} needs the card", text)
-            raise Shown(f"{model.title} can't load: the graphics card is full. {text} Open Kite to make room.")
+            raise Shown(f"{model.title} can't load: the graphics card is full. {text} Open Kite to make room.", code=FULL)
         # A model larger than the card may run partly from normal memory, but not nearly all of it.
-        if self.card.free < min(need["least"], self.card.total) * 0.5:
-            raise Problem(f"{model.title} needs {gb(need['least'])} of the card and only {gb(self.card.free)} is free. Close something that uses it.")
+        if self._spare() < min(need["least"], self.card.total) * 0.5:
+            raise Problem(f"{model.title} needs {gb(need['least'])} of the card and only {gb(self._spare())} is free.{await self._who_has_it()} Close something that uses it.", code=FULL)
+
+    async def _called(self, pid):
+        """What a person would call another program on the card, and the command that has it let go of its model, if there is one."""
+        unit, name = await asyncio.to_thread(program, pid)
+        return next(((title, free) for known, title, free in self.kite.neighbours if known == unit), (name, None))
+
+    async def _who_has_it(self):
+        """A sentence on the other programs on the card. The card only names those that reckon on it, and not what the desktop takes."""
+        other, rest = self.card.biggest(but=self._our_pids()), self.card.total - self.card.free - self._ours()
+        if other and other[1] >= max(NOISE, rest // 2):
+            return f" {(await self._called(other[0]))[0]} is using {gb(other[1])} of it."
+        return f" Other programs, such as the desktop and the browser, are using {gb(rest)} of it." if rest >= NOISE else ""
+
+    async def _give_way(self, one, model, still):
+        """A picture or a song waits for as long as a reply takes, and a chat for a song: neither cuts the other off."""
+        was = one.chosen
+        await self.leave(one, patience=None if model.makes or one.model.makes else 120, still=still)
+        if model.makes in MAKERS and not one.model.makes:
+            self.displaced = (one.model, was)
+
+    async def _room_to_work(self, one, still):
+        """One that rests has given back what it only needs while it works, and another may have come there since.
+        Then that one goes. Whether this one can work where it is."""
+        await self._look()
+        if self.card.total and one.on_card:          # else nobody can tell
+            while (room := self._room(self._spare(), [one])) < one.work:
+                if self._steps_aside(one.model):
+                    await self.leave(one, still=still)
+                    return False
+                others = [other for other in self._on_card() if other is not one]
+                if not others:
+                    break                            # it may do, and what happens if not is in _start_over
+                await self._give_way(self._first_to_go(others, {"total": one.work}, room), one.model, still)
+            one.room = room
+        still()
+        return one.state == "ready" and not one.wish
+
+    async def _start_over(self, model, broken, waits):
+        """Ends that engine and has Kite's other models leave, so the next one has all the room there is, or goes by what wasn't enough.
+        After the second time only when that changes anything."""
+        def still():
+            if self.asleep:
+                raise Problem("The PC is going to sleep.")
+            if waits and not waits():
+                raise Problem("The app has left.")
+
+        one, sure = self._engine(int(broken["engine"])), broken.get("sure") is True
+        if self._steps_aside(model):
+            await self._end_broken(one, sure)
+            return
+        async with self.turn:
+            full = await self._end_broken(one, sure)
+            if not await self._clear(model, still) and full and broken.get("times", 1) > 1 and not self._smaller(one):
+                raise await self._no_room(one)
+
+    def _engine(self, number):
+        """One that runs, or has until just now."""
+        return self.running.get(number) or next((one for one in self.over if one.number == number), None)
+
+    @staticmethod
+    def _smaller(one):
+        """Whether there is a way to run it that needs less of the card."""
+        return one.model.makes and any(way.card < one.work for way in one.model.ways)
+
+    async def _clear(self, model, still):
+        """Kite's other models leave, the one used last at the end: that is the one to come back. Gives how many there were."""
+        others = sorted((one for one in self._on_card() if one.model.id != model.id), key=lambda one: one.last_used)
+        for one in others:
+            await self._give_way(one, model, still)
+        return len(others)
+
+    async def _end_broken(self, one, sure):
+        """Whether it was the card that had no room. Without the engine's word for it (`sure`), the room there was tells."""
+        if one and one.number in self.running:
+            one.wish, one.had = True, one.pids()
+            await one.stop()
+        if not one or not one.work:
+            return False
+        await self._freed(one)
+        return self._was_tight(one, sure)
+
+    def _was_tight(self, one, sure):
+        """Remembers with how much room this way of running it didn't work, so that it is only tried again with more."""
+        room = min(one.room, self._spare())
+        if not sure and (not self.card.total or room >= one.work):
+            return False
+        if self.card.total:
+            self.tight[one.model.id, one.work] = room
+        return True
+
+    async def _more_room(self, one, still):
+        """After a model found no room while it loaded: whether it is worth another try."""
+        await self._freed(one)
+        if one.work:
+            self._was_tight(one, True)
+        if self._steps_aside(one.model):
+            return bool(one.work)
+        return await self._clear(one.model, still) > 0 or self._smaller(one)
+
+    async def _give_up(self, number, sure):
+        """A job that had no room again. The reason in plain words, and nothing when it wasn't that."""
+        one = self._engine(number)
+        full = await self._end_broken(one, sure)
+        self._soon_back()
+        if full or one and sure:
+            raise await self._no_room(one)
+
+    async def _no_room(self, one):
+        cannot = f"{one.model.title} can't {'write this down' if one.model.makes == 'transcript' else 'make this'}"
+        if one.work:
+            return Problem(f"{cannot}: the graphics card is too full for it.{await self._who_has_it()} Close what uses the card, or choose a smaller size.", code=FULL)
+        return Problem(f"{cannot}: there isn't enough normal memory for it. Close something large, or choose a smaller size.")
 
     async def _free(self, command):
         try:
@@ -893,7 +1039,11 @@ class Manager:
             one.quiet.cancel()
         minutes = int(self.settings["quiet"])
         one.quiet = self.loop.call_later(minutes * 60, lambda: self.spawn(self._leave_quietly(one))) if minutes else None
-        if one.model.makes in MAKERS and self.displaced and self.settings["after"] == "back":
+        if one.model.makes in MAKERS:
+            self._soon_back()
+
+    def _soon_back(self):
+        if self.displaced and self.settings["after"] == "back":
             self.loop.call_later(1.5, lambda: self.spawn(self._bring_back()))        # the next picture may be on its way
 
     async def _bring_back(self):
@@ -919,6 +1069,7 @@ class Manager:
     def _ended(self, one, state, code):
         """An engine is gone, by our wish or not."""
         self.running.pop(one.number, None)
+        self.over.append(one)
         if not self.ending:
             self.tell_door()
         self.live.pop(one.number, None)

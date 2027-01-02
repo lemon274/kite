@@ -24,6 +24,9 @@ WHAT = {"image": "make pictures", "music": "make music", "transcript": "write do
 HOURS = 2          # of a recording, at the most
 SPOKEN = "wav,mp3,mov,matroska,ogg,flac,aac,amr,asf,aiff,caf,mpeg,mpegts,w64"      # what ffmpeg may take a recording for. Others can name further files
 TEXTS = {"json": "application/json", "text": "text/plain; charset=utf-8", "srt": "application/x-subrip; charset=utf-8", "verbose_json": "application/json", "vtt": "text/vtt; charset=utf-8"}
+# How the engines say that they got no memory. After that audio.cpp can't go on: it says "releasable" each time it is asked again.
+NO_ROOM = re.compile(r"out of memory|insufficient[_ ]memory|(?:cannot|can't|could not|couldn't|failed to|unable to) (?:allocate|reserve)|graph activation workspace|\balloc\w* failed|\breleasable\b", re.IGNORECASE)
+NOTHING = re.compile(r"returned (?:no results|empty)", re.IGNORECASE)      # stable-diffusion.cpp says no more than this, whatever the reason
 WORDS = 32000      # characters of a prompt, and of lyrics
 SOUNDS = {"wav": ("audio/wav", []), "mp3": ("audio/mpeg", ["-c:a", "libmp3lame", "-b:a", "256k", "-f", "mp3"]), "flac": ("audio/flac", ["-c:a", "flac", "-f", "flac"])}
 PICTURES = {"png": "image/png", "jpeg": "image/jpeg", "jpg": "image/jpeg", "webp": "image/webp"}
@@ -436,6 +439,9 @@ class Refused(Exception):
                 said = json.loads(said)
             except ValueError:
                 said = said.decode("utf-8", "replace")
+        whole = said if isinstance(said, str) else json.dumps(said)
+        self.full = bool(NO_ROOM.search(whole))         # it got no memory for it
+        self.maybe = self.full or bool(NOTHING.search(whole))
         for key in ("error", "message"):
             said = said.get(key, said) if isinstance(said, dict) else said
         self.said = said[:300] if isinstance(said, str) else ""
@@ -447,7 +453,8 @@ class Job:
     def __init__(self, makes, model, wish):
         self.id, self.makes, self.model, self.wish = "job_" + secrets.token_urlsafe(18), makes, model, wish
         self.facts = {}                      # what the model's add-on says, for make()
-        self.status, self.part, self.preview, self.error, self.code = "queued", 0.0, None, "", 500
+        self.status, self.part, self.preview, self.error, self.code, self.word = "queued", 0.0, None, "", 500, ""
+        self.engine = 0                      # the number of the one that is at it
         self.files, self.taken, self.task = [], set(), None
         self.asked = self.began = self.ended = None
         self.held = sum(map(len, getattr(wish, "images", []))) + len(getattr(wish, "mask", None) or b"") + len(getattr(wish, "sound", [b""])[0])
@@ -464,9 +471,9 @@ class Job:
         self.heard.append((str(text), float(start), float(end), [(str(word), float(since), float(until)) for word, since, until in words]))
         self.news.set()
 
-    def finish(self, status, error="", code=500):
+    def finish(self, status, error="", code=500, word=""):
         if self.ended is None:
-            self.status, self.error, self.code, self.ended = status, error, code, time.monotonic()
+            self.status, self.error, self.code, self.word, self.ended = status, error, code, word, time.monotonic()
             self.preview, self.wish.images, self.wish.mask, self.wish.sound = None, [], None, None
             self.over.set()
 
@@ -507,33 +514,45 @@ class Studio:
     async def run(self, job):
         try:
             async with self.aside if job.makes == "transcript" else self.line:
-                for again in (True, False):
+                broken, times = None, 0
+                while True:
                     try:
-                        await self.make(job)
+                        await self.make(job, broken)
                         break
-                    except (OSError, asyncio.IncompleteReadError):
-                        # Its program ended, most likely as the card ran full. A fresh one goes by the room that is there now.
-                        if not again:
+                    except (OSError, asyncio.IncompleteReadError, Refused) as error:
+                        # It got no memory, or its program ended, most likely as the card ran full. The service makes all the
+                        # room there is, and a fresh one goes by that. If that is still too little, one that needs less does it.
+                        refused = isinstance(error, Refused)
+                        if refused and not error.maybe:
+                            raise
+                        times += 1
+                        broken = {"engine": job.engine, "sure": refused and error.full or bool(broken and broken["sure"]), "times": times}
+                        if times > 1 + broken["sure"]:
+                            found = await self.door.ask(do="over", wish=broken)
+                            if "refuse" in found:
+                                raise Bad(found.get("status", 503), found["refuse"], found.get("code", "")) from None
                             raise Bad(502, f"{job.model['title']} stopped before it was done." + (" The card may be too full for it: close other programs that use it, or choose a smaller size." if job.makes != "transcript" else "")) from None
-                        job.part, job.began, job.heard = 0.0, None, []
-                        await asyncio.sleep(0.5)
+                        job.status, job.part, job.preview, job.began, job.heard = "queued", 0.0, None, None, []
+                        if not refused:
+                            await asyncio.sleep(0.5)
             job.finish("completed")
         except asyncio.CancelledError:
             job.finish("cancelled", "It was stopped.", 499)
         except Bad as bad:
-            job.finish("failed", bad.text, bad.status)
+            job.finish("failed", bad.text, bad.status, bad.code)
         except Refused as refused:
             job.finish("failed", f"{job.model['title']} can't {'write this down' if job.makes == 'transcript' else 'make this'}" + (f": {refused.said}" if refused.said else "."), 400)
         except Exception as error:               # an add-on's mistake. Its text may quote the request
             self.door.trouble_of(error)
             job.finish("failed", "Something went wrong in Kite.")
 
-    async def make(self, job):
+    async def make(self, job, broken=None):
+        """`broken` is the engine that had no room for it."""
         door, job.asked = self.door, time.monotonic()
-        grant = await door.ask(want=job.model["id"], chosen={}, called=job.model["name"])
+        grant = await door.ask(want=job.model["id"], chosen={}, called=job.model["name"], **({"broken": broken} if broken else {}))
         if "refuse" in grant:
-            raise Bad(grant.get("status", 503), grant["refuse"])
-        number = door.next()
+            raise Bad(grant.get("status", 503), grant["refuse"], grant.get("code", ""))
+        number, job.engine = door.next(), grant["engine"]
         try:
             engine = next((one for one in door.kite.engines if one.key == grant["by"]), None)
             if not engine:
@@ -612,7 +631,7 @@ class Studio:
             seconds = None if own is None or None in ahead else round(own + sum(ahead))
         return {"id": job.id, "object": "job", "kind": job.makes, "model": job.model["name"], "status": status,
                 "progress": 100 if status == "completed" else min(99, int(job.part * 100)), "seconds_left": seconds,
-                "error": {"message": job.error, "code": job.code} if job.error else None, "count": len(job.files), **({"preview": job.preview} if job.preview else {}), **({"text": joined(one[0] for one in job.heard)} if job.makes == "transcript" else {})}
+                "error": {"message": job.error, "code": job.word or job.code} if job.error else None, "count": len(job.files), **({"preview": job.preview} if job.preview else {}), **({"text": joined(one[0] for one in job.heard)} if job.makes == "transcript" else {})}
 
     def answer(self, job):
         """What OpenAI's API says when it is done."""

@@ -10,9 +10,13 @@ from pathlib import Path
 class Problem(Exception):
     """Something the user should read. `text` is one plain sentence or two."""
 
-    def __init__(self, text, status=503, detail=""):
+    def __init__(self, text, status=503, detail="", code=""):
         super().__init__(text)
         self.text, self.status, self.detail = text, status, detail
+        self.code = code             # a word an app can go by, where there is one: FULL
+
+
+FULL = "card_full"                   # no room on the card, though Kite's own models have made way
 
 
 class Paths:
