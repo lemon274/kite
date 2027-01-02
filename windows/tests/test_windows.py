@@ -97,7 +97,7 @@ class Pieces(unittest.TestCase):
         for word in ("systemctl", "Linux makes sure", "~/"):
             self.assertNotIn(word, text)
         self.assertIn("irm ", text)
-        self.assertNotIn('"curl "', text)
+        self.assertNotIn('"": "curl "', text)       # the other kinds of models aren't offered here
 
     def test_normal_memory(self):
         self.assertTrue(0 < api.free_memory() < api.all_memory())

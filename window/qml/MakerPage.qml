@@ -23,7 +23,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.alignment: Qt.AlignTop
         spacing: 6
-        Words { text: number.title; font.pixelSize: 13; color: Look.soft }
+        Words { Layout.fillWidth: true; text: number.title; wrapMode: Text.Wrap; font.pixelSize: 13; color: Look.soft }
         Row {
             spacing: 6
             Words { id: figure; text: number.value[0]; font.pixelSize: 28; font.letterSpacing: -0.5; weight: 600; optical: 28; figures: true }
@@ -77,13 +77,12 @@ ColumnLayout {
                 return names.length > 16 ? names.slice(0, 15).join(", ") + " and " + (names.length - 15) + " more" : Say.both(names);
             }
         }
-        RowLayout {
+        Flow {
             Layout.fillWidth: true
             spacing: 14
-            Words { text: "Licence: " + (page.model.licence || "not known"); font.pixelSize: 13; color: Look.soft }
-            Link { visible: !!page.model.address; Layout.topMargin: 4; text: "Read it"; onClicked: kite.openOutside(page.model.address) }
-            Link { visible: (page.model.credit ?? []).length > 1; Layout.topMargin: 4; text: "Made with " + (page.model.credit?.[0] ?? ""); onClicked: kite.openOutside(page.model.credit[1]) }
-            Item { Layout.fillWidth: true }
+            Words { width: Math.min(implicitWidth, parent.width); wrapMode: Text.Wrap; text: "Licence: " + (page.model.licence || "not known"); font.pixelSize: 13; color: Look.soft }
+            Link { visible: !!page.model.address; text: "Read it"; onClicked: kite.openOutside(page.model.address) }
+            Link { visible: (page.model.credit ?? []).length > 1; text: "Made with " + (page.model.credit?.[0] ?? ""); onClicked: kite.openOutside(page.model.credit[1]) }
         }
         Link { text: page.more ? "Hide advanced" : "Advanced"; onClicked: page.more = !page.more }
         ColumnLayout {

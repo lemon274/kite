@@ -128,6 +128,11 @@ class Zips:
             self.zip.extractall(Path(folder) / "all" if Path(folder).name == ".out" else folder)
 
 
+def unpack(archive, folder):
+    with Zips.open(archive) as pack:
+        pack.extractall(folder, filter="data")
+
+
 def add_runtime(folder):
     """Microsoft's runtime beside the program, on a PC that doesn't have it. Qt's comes with a copy."""
     system = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"

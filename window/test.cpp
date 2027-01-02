@@ -153,7 +153,7 @@ private slots:
         }
         for (int width : {1080, 760, 420, 640, 1500, 1920, 515}) {   // wide to narrow is the way it broke
             resize(width, 700);
-            QCOMPARE(outside(), QStringList());
+            QVERIFY2(outside().isEmpty(), qPrintable(QString("%1 wide: ").arg(width) + outside().join("; ")));
         }
     }
 

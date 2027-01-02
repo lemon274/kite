@@ -13,7 +13,8 @@ WORDS = {
         "such as ~/gguf": "such as D:\\\\models",
     },
     "Connect.qml": {     # PowerShell's own way; it has curl too, but breaks the quotes in what it is given
-        """["curl ", " --json '", "'"]""": """["(irm ", " -Method Post -ContentType application/json -Body '", "').choices.message.content"]""",
+        '''"": "curl " + base + "/chat/completions --json '" + JSON.stringify({ "model": name, "messages": [{ "role": "user", "content": "Say hello" }] }) + "'",''':
+            '''"": "(irm " + base + "/chat/completions -Method Post -ContentType application/json -Body '" + JSON.stringify({ "model": name, "messages": [{ "role": "user", "content": "Say hello" }] }) + "').choices.message.content",''',
         "Try it in a terminal": "Try it in PowerShell",
     },
 }

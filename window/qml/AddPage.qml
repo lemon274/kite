@@ -131,14 +131,13 @@ ColumnLayout {
                     color: full && fit?.level !== "large" || !fit && tile.first.over > 0 ? Look.warn : page.tone(fit)
                     text: page.makes && fit?.level === "large" ? fit.text + " " + fit.more : full ? "The disk has no room for it." : fit ? fit.text : tile.first.over > 0 ? Say.size(tile.first.over) + " more than is free on the card now. That part runs from normal memory, so it writes slower." : ""
                 }
-                RowLayout {
+                Flow {
                     visible: !!tile.one.licence
                     Layout.fillWidth: true
                     spacing: 12
-                    Words { text: "Licence: " + (tile.one.licence ?? ""); font.pixelSize: 13; color: Look.faint }
-                    Link { visible: !!tile.one.address && (tile.one.credit ?? []).length < 2; Layout.topMargin: 4; text: "Read it"; onClicked: kite.openOutside(tile.one.address) }
-                    Link { visible: (tile.one.credit ?? []).length > 1; Layout.topMargin: 4; text: tile.one.credit?.[0] ?? ""; onClicked: kite.openOutside(tile.one.credit[1]) }
-                    Item { Layout.fillWidth: true }
+                    Words { width: Math.min(implicitWidth, parent.width); wrapMode: Text.Wrap; text: "Licence: " + (tile.one.licence ?? ""); font.pixelSize: 13; color: Look.faint }
+                    Link { visible: !!tile.one.address && (tile.one.credit ?? []).length < 2; text: "Read it"; onClicked: kite.openOutside(tile.one.address) }
+                    Link { visible: (tile.one.credit ?? []).length > 1; text: tile.one.credit?.[0] ?? ""; onClicked: kite.openOutside(tile.one.credit[1]) }
                 }
                 Item { Layout.fillHeight: true }
                 Row {

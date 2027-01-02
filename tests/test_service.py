@@ -517,8 +517,11 @@ class Trouble(World):
 
     async def test_the_door_comes_back(self):
         self.kite.door.kill()
-        await self.kite.door.wait()          # before that it may still take the connection along
-        self.assertEqual((await self.chat("dory-2.0"))[0], 200)
+        await self.kite.door.wait()
+        for _ in range(5):                   # what was inside it ends a moment later, and may still take a connection along
+            if (status := (await self.chat("dory-2.0"))[0]):
+                break
+        self.assertEqual(status, 200)
 
     async def test_removing_and_undoing(self):
         model = self.kite.model("tiny-thinker-1b")
